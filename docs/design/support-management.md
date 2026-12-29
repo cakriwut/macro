@@ -263,9 +263,11 @@ must be atomic or backed by an equivalent durable revision journal.
 
 Authorized workspace responders may send through that support account, including
 direct chats. This is a new scoped authorization path, not removal of today's
-personal-account sender check. Support rechecks membership, send permission,
-approval, connection generation, enrolled conversation, and remote posting
-eligibility before enqueue and dispatch. The customer sees the support account;
+personal-account sender check. For support-owned sends, recheck membership,
+send permission, approval, connection generation, conversation enrollment, and
+remote posting eligibility before enqueue, immediately before any provider-bound
+attachment upload (after any local wait for a transfer slot), and again at the
+final message dispatch fence. The customer sees the support account;
 Macro stores the acting member/agent and approving person on the command/audit.
 An agent cannot use the existing personal-send endpoint to bypass Support approval.
 
