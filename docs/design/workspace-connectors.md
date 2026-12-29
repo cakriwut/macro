@@ -1,0 +1,328 @@
+# Workspace connectors: instance management and agent execution
+
+**Status:** proposed; not implemented or approved. This describes a target
+contract, not the behavior of the existing connector service.
+
+## Outcome and scope
+
+A person can create multiple named connector instances for an integration,
+describe what each is for, and manage them under Settings > Workspace >
+Connectors. An agent can search the instances it is authorized to use by
+integration type, name and purpose, inspect their available operations, and
+ask the server to execute one against a specific instance. Credentials and
+provider tokens never go to the agent or its sandbox.
+
+**Ownership assumption:** Workspace is the existing settings navigation
+group, not proof of workspace-wide access. Version 1 instances are private
+to the person who creates them; an agent acts with that person's access.
+Workspace-owned/shared connectors require a separate authorization design,
+including membership changes and credential delegation, and are not implied
+by placement in this group. If workspace sharing is required at launch,
+this proposal needs that design before implementation.
+
+This is not a replacement for the existing email sync, inbox delegation,
+integration catalog, OAuth services, or agent permissions. Connecting an
+account does not automatically grant every agent permission to use it.
+
+## Repository findings
+
+| What exists | Consequence for this proposal |
+| --- | --- |
+| Settings already has a Workspace group and an Integrations entry in [`settingsTabsConfig.tsx`](../../apps/web/src/lib/core/constant/settingsTabsConfig.tsx#L274-L297). The [integrations view](../../apps/web/src/features/settings/connections/integrations-view.tsx#L220-L228) combines email, connected apps and the catalog. | Add a sibling page, not another catalog or an unlabelled replacement for existing settings. Existing flows must keep working. |
+| Gmail already supports multiple inboxes: [Email settings](../../apps/web/src/features/settings/Email.tsx#L230-L299) lists them and offers another Google account. [Gmail link initiation](../../services/authentication_service/src/api/link/gmail.rs#L129-L190) distinguishes add from reconnect and checks entitlement. | The missing capability is named, searchable, agent-selectable instances, not blanket multi-inbox support. Do not start a parallel Gmail OAuth implementation. |
+| Gmail sign-in is linked outside the source catalog ([runbook](../runbooks/connector-catalog.md#what-serves-now)), though `integration_apps` contains a [Gmail entry](../../crates/macro_db/macro_db_client/migrations/20261211225537_catalog_split_integration_apps.up.sql#L844). Its `email_links` identify mailboxes; [Gmail token lookup](../../services/authentication_service/src/rpc/provider_tokens.rs#L65-L107) obtains the refresh credential through the identity-provider link. | A Gmail adapter must explicitly offer the email-link flow and use the authorized mailbox and existing email service boundaries; an app row does not establish a serving source. The catalog's Google app is not evidence that it exposes Gmail. Avoid copying Gmail credentials into a connector table. |
+| The catalog separates user-facing apps from source-specific serving rows. Existing connections resolve through their own source even after a catalog move; a serving row is for **new** connections ([runbook](../runbooks/connector-catalog.md#what-the-tables-mean)). | Persist the actual instance binding, including its source; do not re-resolve an existing instance to whichever source is serving today. Catalog availability and instance health are separate. |
+| Connect storage gives `connector_connections` a `(user_id, provider_id)` primary key and stores grant references; `connector_grants` holds encrypted refresh credentials ([connections migration](../../crates/macro_db/macro_db_client/migrations/20261208160100_create_connector_connections.sql#L1-L14), [grants migration](../../crates/macro_db/macro_db_client/migrations/20261208160000_create_connector_grants.sql#L1-L11)). The [connection repository](../../crates/integrations/sources/source_macro_connect/src/connector_connections.rs#L120-L136) upserts by user/provider, while the source [reconnects](../../crates/integrations/sources/source_macro_connect/src/source.rs#L239-L279) and [disconnects](../../crates/integrations/sources/source_macro_connect/src/source.rs#L507-L532) by provider. Grant events and encrypted token reads are already grant-ID-addressed ([events](../../crates/integrations/sources/source_macro_connect/src/events.rs#L90-L107), [grants](../../crates/integrations/sources/source_macro_connect/src/grants.rs#L224-L251)). | A metadata row alone cannot make Connect multi-instance. Its connection key, OAuth callback, resolution and provider-wide management must become instance-aware. Retain the existing per-grant event and credential isolation; verify external Connect capabilities before committing to this adapter. |
+| Code-mode [connected apps](../../services/agent_harness_service/src/code_mode/connected_apps.rs#L1-L7) use session egress for `tools/list` and `tools/call`; its module states credentials stay out of the sandbox. The [egress connector test](../../crates/ai/sessions/agent_egress/core/src/service/test/connector.rs#L103-L144) exercises server-side signing. | Extend the existing session and egress path with instance identity rather than inventing a sandbox-to-provider credential flow. An app slug alone must not select an arbitrary account. |
+| The [permissions-gate architecture](../architecture/agent-permissions-gate.md) says its SDK gate is flag-dependent and does not cover connected apps or every caller. | Enforce connector authorization and any required approval on every execution path, regardless of that flag or the caller's entry point. Do not assume the SDK gate alone protects these calls. |
+| Catalog search stores a GIN-indexed Postgres `tsvector` ([migration](../../crates/macro_db/macro_db_client/migrations/20261211225537_catalog_split_integration_apps.up.sql#L54-L70)). A separate TypeScript [teammate memory ranker](../../packages/teammate/behavior/capabilities/memory/search.ts#L22-L80) implements BM25. | Catalog full-text search is not BM25; the TypeScript ranker is a useful reference, not an existing Rust service or a drop-in backend index. |
+
+## Model and boundaries
+
+Use the existing integrations service/domain and catalog as the starting
+point; add a connector-instance domain and storage there if dependency and
+authorization review confirms it is the right owner. Do not reuse
+`connector_connections` as the generic model: it is a particular source's
+connection store, not every provider's metadata.
+
+Each instance has:
+
+- an opaque, stable `connector_id`, owner, integration type, display name,
+  purpose description, timestamps and lifecycle state;
+- exactly one server-owned binding to a source and a specific source
+  connection or mailbox ID once connected; no token, OAuth code, secret,
+  arbitrary URL or agent-provided provider credential in the instance API;
+- a binding revision, advanced on rebind, reconnect or scope step-up, so
+  approvals for an earlier credential binding cannot authorize the new one;
+- derived availability/reauthorization information from that binding and
+  source, separate from the catalog's serving status.
+
+IDs, not integration slugs, select instances. The same integration and even
+the same account can have multiple descriptions only if the binding lifecycle
+supports sharing safely: deleting one instance must not revoke a grant or
+delete an inbox still used by another. Initially reject duplicate bindings
+for one owner rather than sharing them, unless an adapter explicitly
+implements reference-safe sharing. Multiple **different accounts** of one
+type are the initial requirement. A source may limit accounts independently;
+surface that limitation instead of pretending creation succeeded.
+
+Bindings are typed server-side. For Connect, use its connection/grant
+identity, not the provider as the unique key. For Gmail, bind to an existing
+authorized email-link ID or run the existing add-account flow and bind only
+after its completion. A Gmail adapter must call an email-service operation
+that checks the selected mailbox and its access; an email-link ID is not a
+bearer credential. Implement only operations whose existing or new
+server-side email interfaces can honor that selection and policy. Do not
+export a FusionAuth token to a generic proxy. Calendar access is outside the
+initial Gmail adapter, even when the underlying Google grant also has
+calendar scopes.
+
+### Lifecycle
+
+`pending` means authorization or linking is incomplete; `active` means the
+binding is usable, subject to a fresh authorization check; `reauthorization
+required` and `unavailable` are derived from the source; `deleting` blocks
+new calls while cleanup is in progress. A failed or abandoned OAuth attempt
+is not an active instance. Store an opaque attempt ID bound to owner,
+instance and provider, and expiry. Preserve each adapter's existing callback
+checks: Gmail uses signed state and an email initialization completion token;
+Connect uses its
+stored state/PKCE flow, owner and issuer checks. Carry the instance ID in
+that stored Connect flow. Reconnect targets exactly that instance and must
+not silently replace another account.
+
+Creation is a server-side pending instance followed by source-specific
+authorization; callback completion binds the resulting identity atomically
+where possible. Where remote work and database transactions cannot be
+atomic, persist an idempotent, retryable state transition and reconcile
+orphaned pending attempts/grants. Use the existing mailbox linking and purge
+lifecycle for Gmail. Detect a deleted or inaccessible underlying connection
+and mark its instance unavailable; never revive it by selecting another
+account.
+
+Deletion first makes the instance inaccessible to search and new execution,
+then performs binding-specific cleanup with retries. Decide per adapter
+whether deletion means **remove this agent-facing instance** or also
+disconnect the underlying integration: default to removing the instance
+only, with a separate explicit disconnect action for the existing connection.
+Do not revoke a grant or purge an inbox implicitly. A source connection
+left without an instance remains visible and disconnectable in Integrations
+or Email settings; do not silently retain an invisible grant. Verify this
+visibility for each adapter before enabling deletion. Handle an already
+in-flight provider call as potentially completed; deletion cannot undo its
+external effect. Audit state transitions without recording secrets.
+
+## API and agent contract
+
+Routes below are proposed shapes, not existing endpoints; place them in the
+owning service's authenticated API and generate clients/types from its
+schema.
+
+| Operation | Contract |
+| --- | --- |
+| `GET /connectors` | Bounded, paginated list of the caller's instances, including status and safe account display label. |
+| `POST /connectors` | Validate type, name and purpose; create a pending instance and start or select an authorized source-specific binding. Return an ID and next action, not credentials. |
+| `GET /connectors/{id}` | Return only authorized metadata, status and supported-operation metadata. No grant IDs, tokens, OAuth material or raw source credentials. |
+| `PATCH /connectors/{id}` | Update name and purpose with a version/ETag precondition to avoid lost updates. Changing account or source is an explicit reconnect/rebind flow, not a metadata edit. |
+| `DELETE /connectors/{id}` | Idempotently remove the instance as described above; report pending cleanup rather than a false successful disconnect. |
+| `POST /connectors/search` | Return ranked authorized instances, safe metadata and opaque IDs, with a bounded result limit. Search cannot expand authority. |
+| `GET /connectors/{id}/operations` | Resolve the bound source and return its currently allowed tool names, descriptions and parameter schemas, with bounded pagination and response sizes. Reuse session egress pagination where applicable. |
+| `POST /connectors/{id}/execute` | Accept an operation name, structured arguments and an optional caller-generated idempotency key. Resolve the binding server-side; validate and authorize immediately before dispatch. |
+
+The agent-facing tools wrap search, operation discovery and execution. They
+pass a connector ID, operation name and arguments, never a provider URL,
+token, account selector or source credential. The server verifies the
+session, acting identity, instance ownership, current binding and operation
+policy on discovery **and again on every call**. Only approved operation
+schemas from the bound adapter may execute; reject unknown tools, invalid
+arguments, unsupported sources, stale/deleted bindings and unauthorized
+instances. Use the session's existing native-tool approval path where it
+applies and add a common enforcement point for other entry points; fail
+closed where the required approval cannot be obtained. In particular, do not
+expose an unrestricted HTTP proxy or let an agent select destination URLs.
+Scope approvals and minted execution credentials to the connector ID and
+binding identity/version, not just the app slug. An approval for one
+account never covers a second account or a rebind. Legacy app-scoped
+approvals may authorize only the original unambiguous binding; otherwise
+require fresh approval.
+
+Execution credentials are resolved only inside trusted server components.
+The source-specific egress signs or forwards the call, enforces network
+destination policy, and returns a bounded, typed success or error to the
+agent. A tool response can contain external content, including prompt
+injection or sensitive data: treat it as untrusted data, apply existing
+tool-output limits, and do not claim credential isolation prevents an
+authorized tool from returning sensitive provider data. Describe side
+effects and require the appropriate approval for writes, deletes and sends.
+
+Specify timeouts, concurrency, request/response size and schema limits per
+adapter. Distinguish invalid arguments, forbidden, not found, reconnect
+required, missing scope, unavailable, rate limited and upstream failure
+without returning credentials or another person's metadata. An upstream
+timeout after dispatch is **outcome unknown**, not proof of failure. Do not
+automatically retry non-idempotent operations; an idempotency key is effective
+only when the adapter/provider actually supports deduplication. Recheck
+authorization after a held approval and before dispatch, so revocation while
+waiting is effective. Already dispatched operations may still finish.
+
+## Search: actual BM25, scoped before ranking
+
+Search only the caller's authorized instance metadata, including connected
+but currently unavailable instances with their status; do not index OAuth
+material, tool output, account content or provider secrets. Use weighted
+fields: integration type and display name are more important than purpose;
+document the tokenizer, Unicode normalization, field weights, BM25
+parameters and stable ID tie-break as a versioned contract. An empty or
+tokenless query returns a separately ordered browse result, not fabricated
+BM25 scores. Return no match rather than falling back to another user's
+corpus.
+
+For an initial small deployment, enforce a documented maximum of 200
+instances per owner and bounded name, description and query lengths at
+write time. Fetch the **complete authorized corpus**, compute BM25 document
+frequency and average length within it, rank all matches, then apply the
+result limit. This avoids cross-owner statistical leakage and incorrect
+top-k caused by pre-limiting candidates. Reject writes over the limit
+explicitly; never truncate an existing corpus silently. The TypeScript
+ranker is an algorithm reference, not a justification to call it from the
+Rust service. Benchmark the actual implementation and DB reads at the limit
+and validate relevance with a labeled query set before rollout. If scale or
+latency requires a search index later, preserve authorization-before-ranking,
+deletion freshness and deterministic ties, and measure its production-size
+plan; Postgres `ts_rank` is not BM25.
+
+Descriptions are user-controlled and visible to agents allowed to use the
+instance. Treat them as data, not instructions; prevent secrets being
+submitted through credential fields or logs, and warn users not to put
+secrets in descriptions. A search result is a discovery hint, never a
+permission grant.
+
+## UI
+
+Add **Connectors** alongside Integrations in the Workspace group, using the
+existing settings navigation and translated strings. List each instance
+independently with integration, user-chosen name, purpose, safe account
+label and status; support create, edit, reconnect, remove and clear error
+states. Creation first picks an available integration, then sets name and
+purpose and either selects an already-authorized account or starts that
+source's existing consent flow. Distinguish a source that supports another
+account from one that cannot yet. Pending, canceled, denied, expired and
+reauthorization states must be recoverable without exposing tokens.
+
+Explain that removing the connector instance does not disconnect the
+underlying inbox/app. Existing Integrations and Email settings remain the
+place to manage those connections. On narrow screens use the existing
+settings/mobile patterns; no separate mobile-only capability or hidden
+actions. The page must not imply that instances are shared with a workspace.
+
+## Migration and delivery
+
+1. **Capability proof.** Confirm which catalog sources and external
+   Connect APIs can create, identify, list, execute against, step up and
+   revoke multiple independent accounts of one integration. Verify Gmail
+   operation coverage and access semantics separately. Unsupported sources
+   remain visibly unsupported; catalog membership alone is not support.
+2. **Identity and lifecycle.** Add instance metadata and source bindings,
+   authorization and pending/reconnect/delete handling. For Connect,
+   expand source storage and callbacks to key by stable connection ID; keep
+   old provider-keyed clients compatible during a rolling deploy. Backfill
+   one instance per existing eligible connection with stable IDs and
+   idempotent progress, preserving disabled connections as inactive rather
+   than activating them. Stop the existing provider-keyed upsert from
+   replacing another instance's grant, and replace provider-wide disconnect
+   with instance-specific operations. The current Connect restriction
+   requiring disconnect before changing accounts and its provider-based
+   reconnect selection are intentional behavior changes requiring product
+   sign-off. Ensure every connection's grant belongs to the same owner and
+   provider. Older clients must continue targeting their original binding;
+   if a provider has multiple instances and an old request lacks
+   an unambiguous binding, reject rather than silently choose one. Gate
+   multi-instance creation until all execution, callback, event, cleanup and
+   rollback readers are instance-aware. Preserve the existing grant and
+   source through catalog moves. Do not auto-import email links without a
+   deliberate consent/product decision.
+3. **Server and agent.** Implement scoped search, operation discovery and
+   execution over session egress, propagating instance identity end-to-end.
+   Extend session selections and approvals to distinguish two instances of
+   the same app; apply the same authorization to any non-session API.
+4. **UI and rollout.** Ship the settings page and source-specific flows
+   behind the repository's feature-flag process. Roll out only adapters that
+   passed capability and security checks. Document migration and rollback:
+   rollback must not discard extra bindings or route an old request to a
+   different account; if the old version cannot represent new state, disable
+   new creation and roll forward or use a tested compatibility adapter.
+
+## Acceptance and operational checks
+
+- Two different accounts of one supported integration can be created,
+  named, found by purpose, selected, executed and removed independently;
+  results prove the selected account was used, not just that a call worked.
+- A second user, a revoked session, a guessed ID, a stale approval and a
+  deleted binding cannot list, search, inspect or execute the instance.
+  Exercise both session and non-session entry points, including feature
+  flag off. Concurrent revoke/delete and held-approval races fail closed
+  before dispatch. Approving account A does not approve account B, even
+  after B is added or A is rebound.
+- OAuth cancellation, replay, callback mismatch, reconnect, missing scope,
+  grant expiry, refresh failure, remote disconnect, source migration and
+  repeated cleanup produce explicit, recoverable states. Test a failed
+  create without orphaning an active grant and deletion without destroying
+  an inbox or another instance; the remaining underlying connection stays
+  visible and disconnectable.
+- BM25 tests cover field weights, tokenization, tie ordering, empty input,
+  cross-owner isolation, metadata updates/deletes and the 200-instance
+  boundary. Benchmark actual backend corpus reads and ranking; no latency
+  target is asserted until measurements exist.
+- Trace the user action through discovery, authorization and egress with
+  operation, opaque instance ID, source, outcome and phase timing. Never
+  log tokens, mailbox addresses, descriptions, tool arguments or responses.
+  Check correlated traces and errors for timeouts, retries and denied calls.
+- Test old and new binaries through the migration/backfill and rollback
+  sequence, plus existing email, integration and agent flows. Review query
+  plans, permissions, source-specific credential handling and UI on desktop
+  and mobile before enabling the feature.
+
+## Written design review
+
+**Recommendation: proceed with a staged prototype, not a blanket launch.**
+The catalog, Gmail inbox lifecycle and session egress provide substantial
+building blocks, but the repository evidence does not establish that every
+source can hold or address several accounts. In particular, Connect's
+provider-keyed storage and instance-less selections are structural blockers;
+the Google catalog entry is not a Gmail adapter. Prove an end-to-end
+two-account path before building a generic provider promise.
+
+**Security review:** the strongest boundary is server-resolved instance
+identity plus fresh authorization and operation-level approval, not hiding a
+token alone. The flag-dependent SDK permission gate is insufficient for
+connected-app calls. The proposed owner-private model deliberately avoids
+turning a personal OAuth grant into a workspace credential; shared use needs
+an explicit threat model and revocation semantics. Provider output remains
+untrusted and may itself contain sensitive information.
+
+**Search review:** the requested BM25 ranking is feasible for a bounded
+owner corpus, but neither the existing catalog GIN index nor the separate
+teammate ranker proves a production backend implementation. The 200-instance
+cap is a proposed guardrail, not a measured capacity. Establish relevance,
+query cost and metadata freshness before raising it or substituting an index.
+
+**Delivery review:** this is a cross-service compatibility migration, not
+just CRUD and a page. An old provider-keyed reader selecting the wrong
+account is worse than a rejected request. The multi-instance feature must
+stay off until all relevant readers, callbacks and event handlers carry the
+instance identity and a rollback has been exercised.
+
+**Independent review findings:** app-scoped approvals could otherwise cover
+the wrong instance; approval and credentials are now explicitly bound to
+the instance and binding version. The review also distinguished Gmail's
+catalog entry from its separate sign-in, corrected Connect's state/PKCE
+callback description, and identified disabled-connection preservation,
+remaining-grant visibility and paginated operation discovery as migration
+requirements. These are design requirements, not implemented fixes.
+
+**Decisions required before implementation:** confirm personal versus
+workspace-shared ownership; choose the first supported provider and its
+initial operation set; confirm whether existing connections are imported or
+explicitly attached; approve the per-owner cap and write approval policy;
+and verify the external Connect service's multi-account contract. These are
+product and dependency decisions, not facts established by this repository.
