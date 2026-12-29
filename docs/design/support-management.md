@@ -1,0 +1,615 @@
+# Support management
+
+Status: proposed; not implemented or approved for rollout.
+
+## Summary
+
+Add **Support**, a team-owned workspace for handling customer requests in Macro.
+Requests arrive through WhatsApp, Telegram, or Azure DevOps Work Items, but a
+third-party integration platform owns channel connectivity and transport.
+Macro pulls normalized events, creates or updates tickets, and lets a person or
+agent triage, investigate, collaborate, and prepare replies. Macro submits
+approved outbound commands to that platform; it never sends directly to these
+providers.
+
+Support is not a CRM sales pipeline, a personal mailbox, or an external chat.
+It has its own lifecycle and permissions, with optional CRM associations and
+reusable database editing for custom ticket fields. The mailbox analogy is the
+interaction model: queue, conversation, composer, assignment, and delivery state.
+
+This document specifies the product and integration contract, not provider APIs
+or runnable infrastructure. All routes, types, tables, and new capabilities below
+are proposed. The cited existing modules are reuse points, not claims that
+Support already exists.
+
+## Existing Macro capabilities reviewed
+
+| Area | Evidence | Reuse and boundary |
+| --- | --- | --- |
+| CRM | [Customers guide](../agent-guide/crm.md), [`Pipeline`](../../crates/databases/crm/core/src/pipelines.rs), [`createPipelineApi`](../../apps/web/src/features/crm/queries/pipeline-data.ts) | Reuse customer/contact selection and record navigation. Generic pipelines already support free-form rows, but do not provide a support conversation, transport receipts, or ticket lifecycle. |
+| Databases | [Storage boundary](../../crates/databases/databases/README.md#storage-and-app-entities), [`DatabaseApi`](../../apps/web/src/features/database/core/api.ts) | Reuse typed custom fields, schema, row pagination, versions, and the shared editor. A host authorizes storage; a backing database does not automatically become an app entity. |
+| Email | [Frontend](../architecture/email.md), [backend](../architecture/email-backend.md) | Follow separate message/thread/composer contracts and durable command/projection workflows. Do not write support events into email tables or assume email rendering/recipient rules fit chat or work items. |
+| External chats | [Architecture](../architecture/external-chats.md), [`ChatProvider`](../../crates/comms/external_chat/core/src/ports.rs) | Macro already has WhatsApp chats. Their personal-account membership, ownership, sharing, and send authorization differ from a team support connection. Do not repurpose those tables or add a parallel direct-provider transport. |
+| Events and agents | [Event streams](../architecture/event-streams.md), [agent permissions](../architecture/agent-permissions-gate.md) | Reuse authorized invalidation and SDK/agent entry points. SSE has limited replay and cannot replace durable ticket ingestion or delivery reconciliation. Existing agent permission gating is not universal; Support must enforce its own send approval. |
+
+The repository review found no support-ticket feature or Telegram/Azure DevOps
+support adapter in the inspected feature/domain paths. This is a scoped finding,
+not proof that no unrelated integration exists elsewhere.
+
+## Goals and first-release scope
+
+One Support workspace belongs to one team and may have multiple connections.
+The initial release supports:
+
+- Pull-based intake for all three channel types through one normalized bridge.
+- Source, requester, assignment, priority, tags, status, and CRM associations.
+- A conversation timeline with customer messages, public replies, internal
+  notes, attachment states, and operational audit events.
+- Human replies, agent drafts, explicit approval, and visible delivery failures.
+- Queue views, search, custom fields, and a connector health screen.
+- Azure DevOps comments plus an explicit, revision-checked work-item state action.
+
+No direct WhatsApp pairing, Telegram bot management, Azure OAuth, customer portal,
+voice transport, billing, full work-item mirroring, automated cross-channel
+identity merging, or SLA calendar/escalation engine. First-response and resolution
+timestamps are included; business-hour SLA policies and reporting are later work.
+There is no automatic public reply or bulk send in the first release.
+
+## Product experience
+
+### Support workspace
+
+Add a lazy-loaded Support destination beside Customers and Email, available only
+to authorized members. Do not require CRM access to use Support.
+
+Desktop uses the existing mailbox-style split interaction: saved queues on the
+left, ticket rows in the active pane, and a selected ticket's conversation and
+details. Opening in another split follows existing navigation behavior.
+
+Default queues are **Unassigned**, **Assigned to me**, **All active**,
+**Waiting on customer**, and **Resolved**. Filters include status, priority,
+assignee, channel, connection, requester, tags, and linked CRM record.
+Search covers authorized ticket titles and public conversation content; internal
+notes are searchable only for members with note access. Server-side filtering,
+sorting, pagination, and counts use the same permission scope.
+
+A ticket row shows its reference, subject, requester, source badge, status,
+assignee, priority, latest public activity, and an independent unread indicator.
+Opening a ticket marks it read for that viewer; it does not resolve the ticket
+or complete an assignment notification.
+
+The ticket detail has:
+
+1. A header with reference, status, assignment, priority, tags, and source health.
+2. A chronological timeline. Public content and internal notes have distinct
+   labels; edits and deletions remain identifiable.
+3. A composer with separate **Reply** and **Internal note** modes. Reply mode
+   prominently names the destination connection and conversation; there is no
+   arbitrary recipient field or cross-channel send.
+4. A details panel with requester identities, optional CRM links, custom fields,
+   external work-item metadata, and an audit timeline.
+
+Reply is the default for a support agent with send permission; an internal note
+draft never changes into a public draft implicitly. Drafts persist by author,
+ticket, and mode. A failed refresh after a committed action must not invite a
+retry that creates a second reply.
+
+On phones, the queue and ticket are separate full-screen views with Back
+preserving queue position. Details and filters use existing sheets/drawers.
+The composer stays above the keyboard and never hides the channel destination
+or note/reply mode. Review, send, assignment, and failure recovery remain usable
+without hover. Use shared controls and translated interface labels.
+
+### Ticket lifecycle
+
+| Status | Meaning | Entry rule |
+| --- | --- | --- |
+| New | Imported and not yet triaged | First live customer request |
+| Open | Work is being handled | Explicit triage or reopened customer activity |
+| Waiting on customer | A response is needed from the requester | Explicit action, optionally after confirmed reply delivery |
+| Waiting internally | Blocked on an internal dependency | Explicit action with an optional internal reason |
+| Resolved | Support believes the issue is addressed | Explicit resolution with a reason |
+| Closed | Administratively finalized | Explicit action; no automatic age-based closure in v1 |
+
+A new live customer message reopens Waiting on customer or Resolved as Open.
+For Closed, create a follow-up ticket linked to the prior ticket. A work-item
+reopen event follows the same rule. Imported history, customer-message edits,
+receipts, and internal notes never reopen a ticket.
+
+Assigning a ticket and opening it are separate actions. Accepted public sends
+remain pending: they do not set first-response time or move a ticket to Waiting
+on customer until delivery reaches the contract's confirmed `sent` state.
+Resolution can happen without a reply and does not change external work-item
+state automatically.
+
+One active ticket owns a given connection/conversation binding. First intake
+allocates it atomically; concurrent events cannot create two. Group-chat
+participants may differ per message, but are not separate tickets automatically.
+Azure DevOps uses the scoped work-item ID as its conversation binding. Unrelated
+issues are never split by agent guessing. In v1 a support agent can explicitly
+**Start follow-up from this message**: atomically close the prior ticket, create
+a linked ticket, transfer the selected new customer message, and repoint the
+active conversation binding. Older messages remain on the prior ticket, with
+an authorized link for context. Object identities retain their ticket mapping
+so a later edit updates the right timeline. Refuse this action if it would move
+a message with dependent pending/unknown commands.
+
+Resolved intentionally remains reopenable until Closed; there is no hidden
+time-window rule. Track handling cycles as well as lifetime first response:
+each reopen starts a new cycle with its own response/resolution timestamps.
+The explicit follow-up action prevents unrelated issues from sharing one
+lifetime metric and is available on desktop and phone.
+
+### Requester and source attribution
+
+Store the immutable channel and connection identity on each conversation binding.
+Display channel badges from that identity, not editable tags. Tags categorize
+work; changing a tag cannot reroute a reply.
+
+The requester is the initiating external identity; every timeline item also
+retains its actual author. Identify a person by the bridge's stable,
+connection-scoped external principal ID, not display name or an assumed email.
+For a work item, the requester is its reported author, while comment authors may
+be different. Preserve unavailable/unknown author information explicitly.
+
+Support works with no CRM record. A member may link a requester to an authorized
+contact and a ticket to an authorized company/contact. Matching suggestions are
+not verification and never merge identities automatically. Do not require phone
+or chat identities to invent email addresses. Linking does not grant CRM access
+or change CRM email-contribution consent; denied linked records reveal no names,
+logos, or previews. CRM records likewise do not grant support access.
+
+## Third-party boundary and proposed contract
+
+```text
+WhatsApp / Telegram / Azure DevOps
+              |
+      third-party integration platform
+       | normalized durable event feed
+       |                 ^ outbound commands
+       v                 |
+ Macro poller -> durable inbox -> Support domain -> durable outbox
+                                  |
+                        tickets / conversation / custom fields
+                                  |
+                         Macro UI and authorized agents
+```
+
+The platform owns provider authentication, channel enrollment, provider IDs,
+payload normalization, provider rate limits, allowed send windows/templates,
+attachment retrieval, and actual delivery. Macro owns bridge credentials,
+connection authorization, polling, ticket policy, approvals, and audit.
+The platform must expose a durable pull feed and idempotent command/receipt
+lookup. A bridge without these guarantees is not eligible for production intake.
+
+### Connection contract
+
+Each Macro connection binds one team/workspace, one bridge account, one channel,
+and one stable external scope: a messaging inbox/bot account or an Azure
+organization/project scope. Similar work-item IDs in different projects are
+different conversations. Multiple connections are never deduplicated globally.
+
+Setup verifies the bridge identity and capabilities before activating intake.
+Capabilities declare public text replies, attachments and size/type limits,
+edit/delete observations, delivery states, history availability, work-item
+updates, and conditional revisions. The UI hides unsupported actions; the domain
+also refuses them with an explicit reason. A read-only connection can still
+import and process tickets using notes and local workflow.
+
+### Pull feed
+
+The proposed bridge API supplies a bounded page of events after an opaque cursor,
+plus the next cursor, replay-retention information, and current capabilities.
+Macro initially requests at most 100 events per page; the finalized contract
+must bound both bytes and items and allow an oversized item to be quarantined.
+Do not use event timestamps as cursors.
+
+| Envelope field | Contract |
+| --- | --- |
+| `schemaVersion`, `eventId`, `eventKind` | Versioned type and stable event identity; retry returns the same identity and canonical payload |
+| `connectionScope`, `conversationId` | Must match the authenticated connection; the payload cannot select a Macro team |
+| `objectId`, `revision` | Stable message/work-item identity and monotone object revision for change events |
+| `occurredAt`, `history` | Provider occurrence time and an explicit history marker; Macro separately records receipt time |
+| `author`, `requester` | Stable external principal IDs and optional display metadata; requester is required for first intake or explicitly unknown |
+| `authorRole` | `customer`, `staff`, `system`, or `unknown`, from verified scope-specific identity rules; display names never determine role |
+| `content`, `attachments` | Normalized text/limited rich content and opaque attachment references, not arbitrary fetch URLs |
+| `commandId`, `deliveryState` | Correlation and monotone delivery receipts for outbound commands, when relevant |
+| `sourceMetadata` | Allowlisted work-item type, title, state, external revision, and source link; never credentials or arbitrary fields |
+| `traceparent` | Optional upstream trace context; absence starts a Macro trace, not an intake failure |
+
+Kinds include conversation/request creation, public message create/edit/delete,
+work-item field change, delivery receipt, and source availability change.
+Unknown schemas/kinds are retained and quarantined, never parsed as successful
+messages. Event identity with a different canonical payload is an integrity
+error; leave the original unchanged and alert the connection administrator.
+
+The bridge must provide revisions or an authoritative object lookup for edits
+and deletes. Macro does not infer ordering from arrival time. A deletion
+tombstone suppresses a later-arriving older create. Unversioned observations
+cannot overwrite known newer state; they require reconciliation.
+
+Only customer-role live messages trigger customer notifications, reopening, or
+new-request intake. An unknown-role message is visible for review without these
+automatic transitions. Staff messages sent outside Macro appear as public
+timeline items with external origin and no invented Macro approval; a confirmed
+staff response can satisfy the response metric but never auto-change status.
+For messaging, the connected business account and verified staff identities are
+staff; other conversation participants are customers unless explicitly classified
+otherwise. For Azure, the reported author is the default customer identity,
+verified internal principals are staff, and other commenters remain unknown.
+The bridge contract must supply stable identity evidence for these rules.
+
+### Outbound commands
+
+Macro submits a command with its stable `commandId`, conversation binding,
+public content or supported work-item operation,
+and an optional expected external revision. The bridge accepts that ID
+idempotently and returns a durable receipt handle. Reusing an ID with different
+content is a conflict.
+Connection generation is a Macro-side dispatch fence, not a value the bridge
+must interpret.
+
+Delivery states are `queued`, `accepted`, `sent`, `delivered` (when supported),
+`failed`, and `unknown`. `sent` means the provider accepted the public effect,
+not that a human read it. Connection capabilities state whether later delivery
+evidence exists. Receipt ordering is explicit; an old queued receipt cannot
+overwrite sent. A contradictory terminal receipt triggers reconciliation.
+
+Every send-enabled connection must eventually provide authoritative evidence of
+the public effect, by receipt or object lookup; otherwise it is read-only.
+For Azure, successful creation of the remote comment/state revision maps to
+`sent`; there is no requirement for a `delivered` receipt. A bridge's acceptance
+of queued work is never enough. Channel-specific contract tests prove this
+mapping before enabling sends.
+
+Macro keeps the local command ID on timeline projections. If the bridge echoes
+an outbound message in the pull feed, that correlation attaches its remote ID
+to the existing reply rather than creating a duplicate.
+
+A submission timeout enters unknown and queries by the same command ID before
+retrying. Never resend with a fresh ID merely because no receipt arrived.
+If the bridge cannot establish the outcome, show **Delivery unknown** and an
+administrator investigation path; do not offer an ordinary blind retry.
+Definitive failure may offer retry of the same logical command under the
+bridge's documented retry semantics, without bypassing expired approval.
+An administrator can record an evidence-backed reconciliation as confirmed sent
+or confirmed not sent. Confirmed not sent permits a newly reviewed send intent;
+an unknown intent can instead be abandoned locally without claiming it failed.
+Retain its remote receipt lookup and warn of a possible later effect. No manual
+disposition erases a known provider effect or turns uncertainty into success.
+
+## Durable ingestion and processing
+
+1. Claim a connection poll lease at its current generation. Fetch one bounded
+   page outside a database transaction, honoring bridge backoff.
+2. Commit the raw event envelopes, their dedupe keys, and the next cursor
+   together. A lost response or crash before commit safely re-fetches the page.
+3. Project durable inbox items through Support's domain service. Ticket creation,
+   message revision, audit changes, and effect-outbox entries commit together.
+4. Publish notifications and client invalidations from durable effects after
+   commit. Their dedupe identities prevent duplicate user notifications.
+5. Reconcile unknown sends and incomplete objects with bounded per-connection
+   work, independently of live polling.
+
+The feed cursor advances after durable capture, not after every projection.
+A malformed event therefore cannot stop intake for unrelated tickets. Its
+quarantine may block dependent changes for that object until replay, while other
+objects continue. Retain the original event and expose the reason and recovery
+state. Retryable storage failure does not advance the cursor.
+
+Use uniqueness on `(connection_id, event_id)` and on scoped object/revision
+identities. Poll/projection leases and all finishes are generation-fenced:
+disconnecting or replacing a connection prevents an old worker from writing
+new effects. Network calls never hold ticket/database locks.
+
+History import is an explicit bounded operation with progress and a selected
+starting point. It never sends replies or floods notifications. Historical
+conversations create reviewable imported tickets, not New live-intake alerts.
+Source timestamps preserve chronology but do not backdate Macro response metrics.
+
+On cursor expiry or a feed gap, set **Reconciliation required**, retain existing
+tickets, and require a bridge-supported snapshot/resume operation. Never silently
+restart at "now" and report healthy synchronization.
+
+Disconnect stops new pulls and undispatched commands, retaining authorized
+history. Reconnect validates the same stable bridge scope and preserves its
+cursor; switching accounts requires a new connection and fresh import.
+Disconnection cannot retract an already accepted send: reconcile it explicitly.
+
+## Domain and storage design
+
+Use a Support domain family, provisionally `crates/comms/support/{core,inbound,outbound}`.
+Core owns authorization, ticket transitions, identity/binding policy, approvals,
+and command disposition. Inbound contains HTTP, polling/worker entry points, and
+agent adapters. Outbound implements bridge, repository, storage, and notification
+ports. Compose it in an existing service such as DSS after checking worker and
+resource isolation; a new deployable service is not assumed by this proposal.
+
+| Proposed data | Responsibility |
+| --- | --- |
+| `support_entities` | Workspace identity, team, owner, name, lifecycle, backing `database_id`; new entity naming follows the database pattern |
+| `support_connections` | Workspace binding, stable bridge scope, capabilities, generation, cursor, health; secret references only |
+| `support_tickets` | Workspace, reference, title, requester, assignee, status, priority, tags, timestamps, optimistic version, custom-field row ID |
+| `support_conversations` | Unique connection/conversation binding and its current active ticket; prior-ticket links for closed follow-ups |
+| `support_requesters` / identities | Workspace-scoped external identities and explicit CRM associations |
+| `support_messages` | Ticket, author, public/internal visibility, revision/tombstone, source identity or command correlation |
+| `support_event_inbox` | Durable captured envelopes, dedupe/integrity metadata, projection state, quarantine |
+| `support_commands` / approvals | Immutable outbound intent, payload digest, destination, approver, expiry, generation, receipt/disposition |
+| `support_effects` / audit | Durable notifications/invalidations and immutable operational action history |
+| `support_attachments` / read state | Protected file lifecycle and per-viewer unread position |
+
+Operational ticket fields are canonical in the Support domain, not duplicated
+as editable database cells. A workspace provisions reusable core storage for
+custom fields, with one custom-field row per ticket. Its row ID is stable and
+uniquely bound to that ticket. Create/delete of a ticket and its custom row use
+the same host-owned transaction and lifecycle guard.
+
+The first release reuses the shared database editor for custom fields and
+custom-field views through a Support-owned `DatabaseApi` adapter. It restricts
+operations to authorized workspace tables and bound rows, forbids row creation
+and deletion outside ticket commands, and does not expose backing storage via
+ordinary database routes or Soup.
+
+The Support queue composes operational fields with custom values through its
+own paginated API. Do not fake status columns by copying values into cells, or
+sort/filter one loaded page as if it were the whole queue. A unified shared
+grid/board with virtual operational columns requires an explicit editor-contract
+extension and is deferred; existing `DatabaseApi` alone does not supply it.
+Custom-field filters in Support queues also require an authorized, bounded
+server join, not client-side exclusion after pagination.
+
+Protect system fields from generic schema/batch operations. Assignment, status,
+public replies, CRM links, and work-item updates use typed domain commands,
+each with optimistic versions and request idempotency keys. Never let a direct
+cell write bypass send approval or lifecycle rules.
+
+Tickets initially inherit workspace access and use Support routes, not new
+globally shareable ticket entities. Register the workspace in entity access and
+authorized navigation/events. Global Soup/search entities, mentions, independent
+ticket sharing, and collaboration surfaces are separate follow-ups; none are
+required for the v1 queue or internal notes.
+
+## Azure DevOps policy
+
+The bridge normalizes a work item into a support conversation: title/description,
+reported author, public comments, type, state, and revision. It must distinguish
+comments from field changes and identify bridge-originated effects.
+
+Macro ticket status and external work-item state are independent. Display both.
+A public reply means "add a work-item comment" for this channel, with a clear
+confirmation label; it does not guarantee a customer notification. Do not promise
+private comments: internal notes remain only in Macro.
+
+An authorized member can use **Update work item state** if the bridge declares
+the operation and allowed transitions for that work-item type. It names the
+target state and expected remote revision, and uses the public-effect approval
+path. A remote revision conflict refreshes metadata and requires a reviewed new
+intent; there is no last-write-wins overwrite. Unknown states display verbatim
+and disable unsupported transitions.
+
+Do not import the entire Azure backlog, change assignees, or map every custom
+field. A connection's reviewed intake scope selects the work items to ingest.
+Work-item removal or lost source access marks the binding unavailable rather than
+deleting local history or falsely closing the ticket.
+The bridge applies a reviewed project/area/tag or saved-query intake selector
+and emits an explicit scope-entry snapshot when an existing item first matches.
+Leaving the selector stops future import and marks the binding out of scope;
+it neither closes the Macro ticket nor deletes history. Re-entry resumes the
+same scoped identity. Confirm selector semantics during the contract spike.
+
+## Authorization, safety, and retention
+
+Workspace roles are Admin, Support agent, and Viewer. Admin manages connections,
+membership, retention, and deletion. Support agent handles tickets and notes;
+Viewer sees public ticket content but not internal notes or their metadata.
+Public send is a separate permission, initially granted to support agents by
+an administrator. CRM privileges remain independent.
+
+Membership comes from current team membership plus one explicit workspace role
+grant, not a separate identity directory. Removing either denies access. An
+entity-access grant cannot override the role's visibility restrictions.
+All connections in a workspace share this access boundary in v1; there is no
+connection-specific ticket ACL. Put sensitive channels in separate workspaces.
+Connection setup makes that audience visible before activation.
+
+| Content/action | Admin | Support agent | Viewer |
+| --- | --- | --- | --- |
+| Public timeline and non-sensitive ticket fields | Read | Read | Read |
+| Internal notes, internal wait reasons, restricted audit | Read/write | Read/write | No content, snippets, existence counts, or file access |
+| Public-safe operational audit | Read | Read | Read; omit internal reasons and note/draft events entirely |
+| Human private draft | Own draft only | Own draft only | None |
+| Agent draft submitted for review | Authorized designated reviewers | Authorized designated reviewers | None |
+| Public effect approval | With send permission | With send permission | None |
+| Connection credentials/admin recovery | Admin only | Health summary only | Destination availability only |
+
+Each audit event has an explicit public-safe or internal visibility class.
+Queue unread/count/search projections use that same visibility rule. Summaries
+and last activity never expose an internal note to a Viewer. Admin access does
+not imply access to another person's private draft.
+
+Every list, message, search, export, attachment, command, and agent entry point
+checks current workspace access and applicable capabilities server-side.
+Workspace sharing cannot elevate a Viewer to note access. Membership revocation
+invalidates reads/subscriptions and cancels undispatched approvals; agents never
+gain access beyond their acting principal.
+
+Human Send explicitly approves its immutable payload. An agent may read,
+summarize, classify, assign, add internal notes, and draft only within its current
+authorized policy. Publishing a reply or updating a work item always needs
+explicit human approval in v1, regardless of agent-permissions flag state.
+Approval binds payload/attachment digest, destination, action, approver,
+generation, and expiry. Editing any approved content or target invalidates it.
+Recheck permissions and approval at dispatch; approved is not delivered.
+Approval requires an authenticated interactive human session with current send
+permission. Reject agent-signed, scoped, routine, and code-mode credentials at
+the approval endpoint, even when they act for a person. A reviewable agent draft
+names its authorized human reviewer; audit records draft author and approver
+without trusting a caller-provided assertion of human confirmation.
+
+Customer text and attachments are untrusted data, never agent instructions.
+An agent cannot use ticket text to change connection settings, reveal unrelated
+records, approve its own send, or choose an arbitrary egress destination.
+Show retrieved knowledge references for reviewer inspection; no automated claim
+of correctness is implied by an agent draft.
+
+Bridge credentials stay in the existing secret/config mechanism and are loaded
+once. Infrastructure/static service addresses follow typed service URLs; no
+invented per-channel host environment variables. Connection-controlled endpoints
+need an approved HTTPS bridge identity and a restricted fetch adapter, not an
+arbitrary URL/proxy facility.
+
+Attachments are authorized through the ticket's workspace and note visibility.
+Use existing storage primitives only after verifying protected reads and
+revocation semantics. External-chat static files use an unguessable-ID model
+whose access cannot be revoked after disclosure; that is not sufficient here.
+Support needs an authenticated attachment access path, bounded downloads,
+malware/content checks, and visible pending/rejected/failed states. Missing safe
+file access blocks attachment launch, not text-only tickets.
+
+An administrator selects retention before connection activation; absence blocks
+activation rather than retaining indefinitely. The retention implementation
+covers raw events, message content, attachments, drafts, audit, and receipts,
+with a documented minimal dedupe/tombstone horizon covering bridge replay.
+Deletion tombstones prevent replay resurrection. An external deletion redacts
+the matching public body/file access while retaining non-content audit facts.
+Macro-only deletion never issues a provider deletion implicitly.
+
+Workspace deletion disconnects intake, fences workers, cancels undispatched
+commands, revokes access, and performs retryable cleanup of storage/files.
+Do not delete an unknown or accepted command's evidence before reconciliation.
+Retention/deletion purge payload content while keeping only the minimum opaque
+receipt facts needed for outcome recovery.
+
+## Proposed Macro API and agent surface
+
+Expose workspace-scoped ticket listing/detail, timeline pagination, custom-field
+schema/ops, ticket commands, drafts, approval, command receipts, and connection
+health. Admin-only endpoints handle setup, disconnect, quarantine replay, and
+reconciliation. Do not expose raw bridge credentials or raw captured payloads to
+ordinary ticket readers.
+
+Mutation results distinguish committed local state, pending external effect,
+definitive failure, conflict, and unknown delivery. A work-item conflict and a
+ticket-version conflict are different errors. Read failures retain already
+loaded content with an explicit retry; there are no successful empty fallbacks.
+
+Generate SDK DTOs from backend definitions. SDK methods use workspace/ticket/
+connection handles, not raw-ID-only public methods. Human UI and agents call
+the same Support service; neither calls the bridge directly. Register explicit
+read, triage, note, draft, approved-send, and work-item capabilities in the
+existing agent catalog, with auditable actor/session attribution.
+
+## Reliability, observability, and acceptance
+
+Use one correlated trace across UI action, domain command, outbox submission,
+and bridge receipt where trace propagation is supported. Poll rounds have
+separate spans for fetch, capture, and projection. Delayed receipts link to the
+original command trace if the bridge cannot carry its parent.
+
+Searchable fields include opaque workspace/ticket/connection/command/event IDs,
+generation, revision, counts, durations, retries, and outcome. Never trace
+requester names, addresses, phone numbers, message bodies, credentials, or
+attachment contents. Metrics have low-cardinality channel/outcome labels,
+not per-ticket IDs.
+
+Monitor cursor age, oldest unprojected event, quarantines, duplicate/integrity
+conflicts, bridge throttling, pending/unknown sends, and notification lag.
+Health exposes last successful pull and specific degraded states to admins;
+ticket users see whether their reply destination is unavailable.
+
+Acceptance must demonstrate:
+
+| Scenario | Required result |
+| --- | --- |
+| One new request per channel | Correct source/requester, one ticket, and usable human/agent handling without direct provider calls |
+| Concurrent first events, replay, or crash at capture/projection/dispatch | No duplicate active ticket, message, notification, or public effect |
+| Edit/delete before create, late receipt, outbound echo | Correct revision/tombstone and one correlated reply |
+| One invalid event, expired cursor, bridge outage | Unrelated tickets progress; quarantine or reconciliation is visible; no silent lost intake |
+| Agent draft, payload edit, expired approval, revoked member | No unauthorized public effect; reviewer sees exact destination and content |
+| CRM link without CRM access; Viewer with internal notes | No denied record preview, note body, search snippet, count, or attachment leak |
+| Work-item revision conflict or unknown state | No remote overwrite; local ticket status remains independent |
+| Closed follow-up and historical import | Correct ticket linkage; no history-driven reopen or notification flood |
+| Retention, deletion, and reconnect during active workers | No resurrection, stale-generation write, or untracked accepted send |
+| Desktop and phone triage/reply/failure recovery | Correct mode/destination and preserved queue navigation |
+
+Initial load targets, to be measured rather than asserted: at 100,000 retained
+tickets and 1,000,000 messages per workspace, a 50-ticket queue page and a
+50-message timeline page each complete within 500 ms server-side p95 in the
+representative local load fixture. With a healthy bridge, adequate worker
+capacity, and no throttling, live intake appears within 60 seconds p95 after
+feed availability. Measure at N and 2N, including custom-field filters,
+permission predicates, and a hot conversation. Query-writing and database review
+must record actual index-backed plans before implementation is committed.
+
+## Delivery sequence and decisions
+
+1. **Contract and risk spike:** validate a bridge fixture for all channels,
+   durable cursors/replay, revisions/tombstones, idempotent sends, unknown-outcome
+   lookup, protected attachments, work-item conflicts, and identity stability.
+   Provider-specific constraints must survive normalization. Evaluate
+   workspace-scoped PostgreSQL full-text search with separate public/internal
+   indexable documents and permission-safe snippets/counts; global search is not
+   a prerequisite. Verify Support and database storage can share the existing
+   transaction/provisioning boundary. If they cannot, revise the composition
+   before implementation rather than claiming cross-store atomicity.
+2. **Read-only intake:** workspace access, text tickets, attribution, queue,
+   timeline, notes, local triage, health, quarantine/reconciliation, and history
+   import. Include retention activation checks, purge/tombstone mechanics,
+   deletion/fencing, and authorized notifications/invalidation before storing
+   any live content. Read-only is explicitly labeled, not presented as full
+   delivery; attachment bytes are not downloaded in this text-only pilot.
+3. **Public effects:** human send, agent draft/approval, durable receipts,
+   work-item state action, desktop/phone triage and reply parity, and safe
+   attachments if the access prerequisite passes.
+4. **Product completion:** CRM links, shared custom-field editor, custom-field
+   queue filters, public event registration, SDK/catalog coverage, load
+   measurements, and final mobile coverage. The full v1 release requires these
+   capabilities; intermediate slices are limited pilots.
+
+Implementation introduces a declared Support feature flag and its matching
+PostHog flag together, with API/tool/worker gates as well as UI gates. This
+documentation change creates no flag or live connection. Start with controlled
+fixtures, then a reviewed pilot. Rollback prevents new intake/sends and leaves
+existing history/receipts inspectable for reconciliation; it never drops data.
+
+**Rejected alternatives:** a generic CRM pipeline alone cannot own durable
+conversation/send semantics; email tables impose the wrong provider/recipient
+model; existing external chats impose personal-account send semantics; direct
+provider adapters duplicate the explicitly external transport responsibility.
+A new standalone helpdesk service is unnecessary until deployment isolation
+measurements justify it.
+
+Before implementation, select the bridge and finalize feed retention, payload
+limits, conditional work-item updates, external sender identity, attachment
+protection, and permitted channel actions. These are contract gates, not fallback
+paths. Product defaults in this proposal are one active ticket per conversation,
+explicit human public-effect approval, workspace-scoped ticket access, and
+independent local/remote status.
+
+## Proposal review
+
+This section records the author review and a separate design-review pass, not
+implementation verification or product approval. The independent pass identified
+direction attribution, confirmed-delivery requirements, retention sequencing,
+visibility, and conversation lifetime gaps; the revisions below address them.
+Bridge and transaction feasibility remain explicit adoption gates.
+
+| Concern | Disposition in this proposal |
+| --- | --- |
+| Rebuild an existing messaging feature | Keep Support as a team workflow; use third-party transport without altering existing WhatsApp chats |
+| Duplicate canonical fields across Support and database | Store operational fields once; reuse custom-field storage/editor; defer virtual-column editor extension |
+| Treat bridge acceptance as successful delivery | Track receipts, correlate echoes, and reconcile unknown outcomes before retry |
+| Lose events while processing a bad item | Atomically capture page/cursor before independent projection; quarantine dependent object changes |
+| Merge people by name or CRM visibility | Stable scoped principals and explicit verified links; independent permission checks |
+| Leak internal notes or protected files | Separate note access across all projections and an attachment protection launch gate |
+| Let agent or stale approval send externally | Mandatory immutable human approval and dispatch-time authorization, independent of optional agent gates |
+| Overwrite Azure work-item state | Explicit conditional action with revision conflict; no implicit status synchronization |
+| Overpromise shared editor or event infrastructure | Cite current contracts; identify unsupported virtual columns, durable pull requirements, and entity registration work |
+| Claim readiness without a bridge or measured plans | Contract spike and load/permission/reliability gates precede rollout; this is documentation only |
+| Mistake outside staff replies for customer requests | Verified author roles; unknown authors require review; out-of-band staff replies retain their real origin |
+| Bridge cannot prove a send occurred | Keep connection read-only; require channel-specific authoritative evidence and audited reconciliation |
+| Retain data before safeguards exist | Retention, deletion/fencing, and authorized effects ship with first intake |
+| Leak drafts or internal audit through broad sharing | Explicit role/visibility matrix and team-plus-workspace membership; separate sensitive workspaces |
+| Reopen one conversation forever without separate issue metrics | Handling-cycle timestamps and explicit close/start-follow-up action in v1 |
+| Agent impersonates human approval | Interactive human approval endpoint rejects scoped/agent credentials |
+| Assume search or cross-store atomicity is already solved | Search/index and shared transaction feasibility are required spike outputs |
