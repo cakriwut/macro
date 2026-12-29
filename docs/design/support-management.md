@@ -534,7 +534,10 @@ required for the v1 queue or internal notes.
 
 The bridge normalizes a work item into a support conversation: title/description,
 reported author, public comments, type, state, and revision. It must distinguish
-comments from field changes and identify bridge-originated effects.
+comments from field changes and identify bridge-originated effects. The bridge
+must explicitly mark a verified reopen transition under the work item's workflow.
+A snapshot or ordinary field update showing an active state does not count as a
+reopen.
 
 A work item is itself the request, so intake does not depend on a comment.
 Creation and first scope entry are intake events keyed by the scoped work-item
