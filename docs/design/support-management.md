@@ -152,13 +152,20 @@ without hover. Use shared controls and translated interface labels.
 | Closed | Administratively finalized | Explicit action; no automatic age-based closure in v1 |
 
 A new live customer message reopens Waiting on customer or Resolved as Open.
-For Closed, create a follow-up ticket linked to the prior ticket. A work-item
-reopen event follows the same rule. Imported history, customer-message edits,
-receipts, and internal notes never reopen a ticket.
+For Closed, create a follow-up ticket linked to the prior ticket. A verified
+externally originated work-item reopen follows the same rule, with or without a
+new comment. The echo of a Macro **Update work item state** command only updates
+remote metadata and reconciles the command; it never changes ticket status or
+creates a follow-up. Imported history, customer-message edits, receipts, and
+internal notes never reopen a ticket.
 
 Assigning a ticket and opening it are separate actions. Accepted public sends
 remain pending: they do not set first-response time or move a ticket to Waiting
 on customer until delivery reaches the contract's confirmed `sent` state.
+A confirmation can arrive late: it credits only the handling cycle in which the
+reply was approved, and applies a requested status change only if that cycle,
+the ticket status, and the latest customer activity are unchanged since
+approval. Otherwise it records delivery and leaves status alone.
 Resolution can happen without a reply and does not change external work-item
 state automatically.
 
@@ -174,6 +181,11 @@ active conversation binding. Older messages remain on the prior ticket, with
 an authorized link for context. Object identities retain their ticket mapping
 so a later edit updates the right timeline. Refuse this action if it would move
 a message with dependent pending/unknown commands.
+Replies target the conversation rather than a message, so the same transaction
+also fences the old ticket: it cancels its undispatched commands and approvals
+(drafts remain for review) and serializes with the dispatch claim on the
+conversation binding. Replies already being submitted, and their echoes and
+receipts, stay on the old ticket.
 
 Resolved intentionally remains reopenable until Closed; there is no hidden
 time-window rule. Track handling cycles as well as lifetime first response:
@@ -228,9 +240,11 @@ KMS configuration, and outbound connectivity; the Support flag alone is not enou
 Introduce an explicit personal-versus-support account ownership scope with
 mutually exclusive owners. A support account references its workspace/team and
 is not the pairing administrator's personal account. Pairing requires workspace
-Admin and an interactive human session. Verify the paired identity and prevent
-one device identity from being registered simultaneously as personal and support
-or into another workspace. Do not silently migrate a personal connection.
+Admin and an interactive human session. Exclusivity applies to the underlying
+WhatsApp account, not to a linked device: keep the existing unique
+`identity_jid` (the account JID without a device part) across personal and
+support scopes and all workspaces. Pairing the same account through another
+device is rejected. Do not silently migrate a personal connection.
 
 The administrator explicitly adds direct chats/groups to the support inbox;
 reusing the existing roster does not authorize automatic import of every chat on
@@ -322,7 +336,7 @@ Do not use event timestamps as cursors.
 | `author`, `requester` | Stable external principal IDs and optional display metadata; requester is required for first intake or explicitly unknown |
 | `authorRole` | `customer`, `staff`, `system`, or `unknown`, from verified scope-specific identity rules; display names never determine role |
 | `content`, `attachments` | Normalized text/limited rich content and opaque attachment references, not arbitrary fetch URLs |
-| `commandId`, `deliveryState` | Correlation and monotone delivery receipts for outbound commands, when relevant |
+| `commandId`, `deliveryState` | `commandId` is required on every event caused by a Macro command, including echoes that arrive before the receipt; monotone delivery receipts |
 | `sourceMetadata` | Allowlisted work-item type, title, state, external revision, and source link; never credentials or arbitrary fields |
 | `traceparent` | Optional upstream trace context; absence starts a Macro trace, not an intake failure |
 
@@ -339,7 +353,12 @@ cannot overwrite known newer state; they require reconciliation.
 
 Only customer-role live messages trigger customer notifications, reopening, or
 new-request intake. An unknown-role message is visible for review without these
-automatic transitions. Staff messages sent outside Macro appear as public
+automatic transitions. When its conversation has no active ticket, it appears in
+a **Needs review** intake queue, visible to Admins and Support agents, with its
+source and author. A reviewer can create a ticket from it (linked to any prior
+one), add it to the prior closed ticket without reopening it, or dismiss it.
+None of these verifies the author or counts as customer activity.
+Staff messages sent outside Macro appear as public
 timeline items with external origin and no invented Macro approval; a confirmed
 staff response can satisfy the response metric but never auto-change status.
 For messaging, the connected business account and verified staff identities are
@@ -377,9 +396,18 @@ For Azure, successful creation of the remote comment/state revision maps to
 of queued work is never enough. Channel-specific contract tests prove this
 mapping before enabling sends.
 
-Macro keeps the local command ID on timeline projections. If the bridge echoes
-an outbound message in the pull feed, that correlation attaches its remote ID
-to the existing reply rather than creating a duplicate.
+Macro keeps the local command ID on timeline projections. The bridge must return
+that ID on every echo of a Macro command, even one that precedes the receipt, so
+the echo attaches its remote ID to the existing reply rather than creating a
+duplicate. A bridge that cannot do this is read-only. Linked WhatsApp correlates
+through its existing allocated send identity.
+
+Before calling the bridge, the dispatcher durably marks the command
+**submitting**, checking connection generation and approval in that transaction.
+This is the point of no return: disconnect or handoff can no longer cancel it.
+From then on, even without an acceptance receipt, it is reconciled by its
+original command ID across restarts and generation changes. Reconciliation only
+looks up and records outcomes; it never submits.
 
 A submission timeout enters unknown and queries by the same command ID before
 retrying. Never resend with a fresh ID merely because no receipt arrived.
@@ -419,7 +447,12 @@ state. Retryable storage failure does not advance the cursor.
 Use uniqueness on `(connection_id, event_id)` and on scoped object/revision
 identities. Poll/projection leases and all finishes are generation-fenced:
 disconnecting or replacing a connection prevents an old worker from writing
-new effects. Network calls never hold ticket/database locks.
+new effects. Outcome evidence for an already submitted command is the exception:
+it is recorded by command ID and never triggers another send. Generation alone
+does not separate two pollers after a lease expires, so the page commit also
+verifies the current poll lease epoch and that the stored cursor still equals the
+one the fetch started from; otherwise the page is discarded. Network calls never
+hold ticket/database locks.
 
 History import is an explicit bounded operation with progress and a selected
 starting point. It never sends replies or floods notifications. Historical
@@ -500,6 +533,13 @@ required for the v1 queue or internal notes.
 The bridge normalizes a work item into a support conversation: title/description,
 reported author, public comments, type, state, and revision. It must distinguish
 comments from field changes and identify bridge-originated effects.
+
+A work item is itself the request, so intake does not depend on a comment.
+Creation and first scope entry are intake events keyed by the scoped work-item
+ID, idempotent with later comments. A live creation by a customer-role author
+opens a New ticket; an unknown or staff author goes to **Needs review**. First
+scope entry of an existing item creates a reviewable imported ticket, not a live
+customer alert.
 
 Macro ticket status and external work-item state are independent. Display both.
 A public reply means "add a work-item comment" for this channel, with a clear
@@ -592,6 +632,9 @@ Attachments are authorized through the ticket's workspace and note visibility.
 Use existing storage primitives only after verifying protected reads and
 revocation semantics. External-chat static files use an unguessable-ID model
 whose access cannot be revoked after disclosure; that is not sufficient here.
+The existing profile-picture sync also writes static files, so skip it for
+support-owned accounts (chat and participant pictures show initials) until
+pictures use the same protected storage and reads as attachments.
 Support needs an authenticated attachment access path, bounded downloads,
 malware/content checks, and visible pending/rejected/failed states. Missing safe
 file access blocks attachment launch, not text-only tickets.
@@ -677,6 +720,9 @@ Acceptance must demonstrate:
 | Work-item revision conflict or unknown state | No remote overwrite; local ticket status remains independent |
 | Closed follow-up and historical import | Correct ticket linkage; no history-driven reopen or notification flood |
 | Retention, deletion, and reconnect during active workers | No resurrection, stale-generation write, or untracked accepted send |
+| Expired poll lease, disconnect or follow-up handoff during submission, late confirmation | No cursor regression, no new dispatch for the old ticket, started sends stay reconcilable, newer status is preserved |
+| Unknown-author first message, comment-free work item, Macro state-command echo | Reviewable intake without verified-customer effects; the echo changes no ticket status |
+| Flag turned off with submitted commands outstanding | Admin recovery and receipt lookup work; nothing submits or retries |
 | Desktop and phone triage/reply/failure recovery | Correct mode/destination and preserved queue navigation |
 | Support rail, inbox search, result selection, and Back/Forward | Authorized badges/snippets, correct ticket/message, preserved filtered inbox state and responsive navigation |
 
@@ -723,6 +769,9 @@ PostHog flag together, with API/tool/worker gates as well as UI gates. This
 documentation change creates no flag or live connection. Start with controlled
 fixtures, then a reviewed pilot. Rollback prevents new intake/sends and leaves
 existing history/receipts inspectable for reconciliation; it never drops data.
+With the flag off, authorization-checked admin recovery, receipt lookup and
+reconciliation for already submitted commands, and retention/deletion stay
+available. None of these paths can submit or retry a send.
 Support gating must not disable existing personal WhatsApp traffic. Conversely,
 turning off `enable-whatsapp-linked` only hides the personal External UI; it is
 not a control for Support intake or shared-account dispatch.
