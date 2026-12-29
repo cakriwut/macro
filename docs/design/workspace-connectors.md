@@ -5,8 +5,9 @@ contract, not the behavior of the existing connector service.
 
 ## Outcome and scope
 
-A **connector type** represents an existing integration and defines its
-capabilities, authentication requirements and available tools. A person
+A **connector type** represents an existing integration, or one of two generic
+types (HTTP API and MCP Server), and defines its capabilities, authentication
+requirements and available tools. A person
 creates multiple **connector instances** of a type, each with its own name,
 purpose and server-managed authentication, under Settings > Workspace >
 Connectors. An agent searches the purposes of instances it is authorized to
@@ -52,6 +53,15 @@ account does not automatically grant every agent permission to use it.
 | The [permissions-gate architecture](../architecture/agent-permissions-gate.md) says its SDK gate is flag-dependent and does not cover connected apps or every caller. | Enforce connector authorization and any required approval on every execution path, regardless of that flag or the caller's entry point. Do not assume the SDK gate alone protects these calls. |
 | Catalog search stores a GIN-indexed Postgres `tsvector` ([migration](../../crates/macro_db/macro_db_client/migrations/20261211225537_catalog_split_integration_apps.up.sql#L54-L70)). A separate TypeScript [teammate memory ranker](../../packages/teammate/behavior/capabilities/memory/search.ts#L22-L80) implements BM25. | Catalog full-text search is not BM25; the TypeScript ranker is a useful reference, not an existing Rust service or a drop-in backend index. |
 
+Users can already add custom MCP servers. They authenticate with OAuth or
+anonymously, or with one static token sent as bearer or in a named header
+([models](../../crates/integrations/integrations/core/src/models.rs)), are
+reached through an [address-guarded client](../../crates/integrations/integrations/outbound/src/guarded_http.rs),
+and are stored one per user and URL
+([migration](../../crates/macro_db/macro_db_client/migrations/20260512000001_add_mcp_servers_table.sql)).
+The MCP Server type extends this. Username/password, several extra headers
+and a generic REST executor are new work.
+
 For example, Gmail already supports multiple inboxes in [Email settings](../../apps/web/src/features/settings/Email.tsx#L230-L299).
 Its sign-in is linked outside the source catalog ([runbook](../runbooks/connector-catalog.md#what-serves-now)),
 although `integration_apps` contains a [Gmail entry](../../crates/macro_db/macro_db_client/migrations/20261211225537_catalog_split_integration_apps.up.sql#L844).
@@ -69,8 +79,9 @@ connection store, not every provider's metadata.
 ### Connector type
 
 The existing integration ID and catalog remain the identity and discovery
-source for a connector type; do not create a second independently maintained
-integration list. Extend the integration/source adapter contract or its
+source for an integration's connector type; do not create a second
+independently maintained integration list. The two generic types below are
+the only additions. Extend the integration/source adapter contract or its
 registry to expose:
 
 - type ID, display metadata and availability;
@@ -89,6 +100,84 @@ must supply the missing auth, tool and execution contract. An integration
 without an adapter stays visible as unsupported or unavailable, rather than
 being falsely presented as runnable. Resolve existing instances using their
 bound source even if the catalog later selects a different serving source.
+
+### Generic connector types: HTTP API and MCP Server
+
+Besides every integration type, ship two built-in types for servers the
+person configures. They are code-defined adapters in the same registry, not
+catalog rows.
+
+| Type | Person configures | Tools |
+| --- | --- | --- |
+| **HTTP API** (REST) | Base URL, authentication, optional extra headers | A server-defined `http_request`: method, path relative to the base URL, query, bounded JSON or text body. |
+| **MCP Server** (Streamable HTTP) | Server URL, authentication, optional extra headers | The server's `tools/list` and `tools/call`. |
+
+Both offer exactly one authentication method per instance:
+
+| Method | Stored | Sent upstream |
+| --- | --- | --- |
+| No authentication | Nothing, apart from any extra headers | No credential |
+| Bearer token | Token | `Authorization: Bearer <token>` |
+| Username and password | Both | `Authorization: Basic` (RFC 7617) |
+| Sign In (OAuth 2.0) | Client registration, access token, refresh token if issued, expiry, scopes | `Authorization: Bearer <access token>` |
+
+OAuth uses the authorization code flow with PKCE, a Macro-owned redirect URI
+and state bound to owner, instance and attempt. MCP instances first use
+server metadata discovery and client registration, as custom servers do
+today. A plain REST API has no discovery, so the person supplies the
+authorization URL, token URL, client ID, optional client secret and scopes;
+MCP offers the same fields when discovery or registration is unavailable.
+Other grant types (implicit, password, client credentials) are out of scope.
+
+**Extra headers** are an optional list of name/value pairs that combines with
+any method, including none: for example a bearer token alone, or a bearer
+token plus two headers. Rules:
+
+- Treat every value as a secret: encrypted with the instance credential,
+  write-only, never returned, logged or indexed. Reads return names only.
+  An edit keeps, replaces or removes a header by name.
+- Extend the existing static-header validation, which rejects control
+  characters, invalid names and HTTP framing, hop-by-hop, cookie, proxy and
+  MCP transport headers (including `accept` and `content-type`). The executor
+  sets those two itself from the body kind.
+- Also reject `Authorization`, which the existing validation instead treats
+  as bearer authentication, and duplicate names (case-insensitive). A raw API
+  key in a custom header such as `x-api-key` is "No authentication" plus
+  that header.
+- Cap the count and total size (proposed: 20 headers, 16 KiB).
+- The agent cannot add, read or override configured headers, and
+  `http_request` accepts no headers in version 1.
+
+**Destination safety.** The person sets the URL; the agent never does.
+
+- Require HTTPS and public addresses outside local development for the server
+  URL and every OAuth endpoint, checked on the addresses actually connected
+  to, as the existing guarded MCP client does.
+- For `http_request`, reject absolute or scheme-relative paths, user info,
+  and dot segments (including percent-encoded ones) that leave the base
+  path. Verify the final URL's origin and path prefix after normalization.
+- Do not forward credentials or extra headers on a redirect to another
+  origin; version 1 returns redirects without following them.
+- Token requests send the client credential only to the configured token
+  URL. Extra headers go to the server or API URL, not to OAuth endpoints.
+- Changing the URL, OAuth endpoints or authentication method requires
+  re-entering credentials and advances the binding revision, so a stored
+  secret is never sent to a newly edited destination.
+
+**Approvals.** For HTTP API, `GET` and `HEAD` are classed as reads and other
+methods as side effects requiring approval. This is a heuristic (a remote
+`GET` can mutate), so say so in the UI. Scope approval to the method as well
+as the instance. MCP tools are side-effecting unless policy classifies them
+otherwise; remote annotations are not trusted to lower that.
+
+**Existing custom servers.** `mcp_servers` is keyed by `(user_id, url)`, so it
+cannot hold two instances of one URL with different credentials, and it has
+one static token with one optional header name. Store generic instances by
+connector ID. Attach existing custom servers without changing their behavior;
+a custom API-key header maps to "No authentication" plus one extra header.
+
+OpenAPI import, mTLS, request signing, file uploads, stdio and legacy SSE MCP
+transports are not in version 1.
 
 ### Connector instance and credential
 
@@ -211,7 +300,7 @@ schema.
 | `GET /connector-types/{type}/tools` | Describe the type's available tool definitions and schemas; instance discovery further filters these for the bound source, granted scopes and caller. |
 | `GET /connectors` | Bounded, paginated list of the caller's instances, including status and safe account display label. |
 | `POST /connectors` | Validate type, name and purpose; create a pending instance and start or select an authorized source-specific binding. Return an ID and next action, not credentials. |
-| `POST /connectors/{id}/credentials` | Where the type requires manual secret entry, accept it only from an authenticated authorized person over the protected setup flow; store it securely and return status only. Agents cannot call this operation. |
+| `POST /connectors/{id}/credentials` | Generic types submit URL, authentication method, secrets and extra headers here. Where a type requires manual secret entry, accept it only from an authenticated authorized person over the protected setup flow; store it securely and return status only. Agents cannot call this operation. |
 | `GET /connectors/{id}` | Return only authorized metadata, status and supported-operation metadata. No grant IDs, tokens, OAuth material or raw source credentials. |
 | `PATCH /connectors/{id}` | Update name and purpose with a version/ETag precondition to avoid lost updates. Changing account or source is an explicit reconnect/rebind flow, not a metadata edit. |
 | `DELETE /connectors/{id}` | Idempotently remove the instance as described above; report pending cleanup rather than a false successful disconnect. |
@@ -243,7 +332,8 @@ arguments, unsupported sources, stale/deleted bindings and unauthorized
 instances. Use the session's existing native-tool approval path where it
 applies and add a common enforcement point for other entry points; fail
 closed where the required approval cannot be obtained. In particular, do not
-expose an unrestricted HTTP proxy or let an agent select destination URLs.
+expose an unrestricted HTTP proxy or let an agent select destination hosts;
+`http_request` supplies only a path under the instance's base URL.
 Scope approvals and minted execution credentials to the connector ID,
 binding revision, tool name, tool-definition fingerprint and side-effect
 class, not just the app slug. Require fresh approval if the definition or
@@ -317,6 +407,11 @@ requiring a user-supplied secret. Distinguish a source that supports another
 account from one that cannot yet. Pending, canceled, denied, expired and
 reauthorization states must be recoverable without exposing tokens.
 
+For HTTP API and MCP Server, the form takes the URL, an authentication
+selector (none, bearer token, username and password, Sign In) showing only
+that method's fields, and an optional add/remove list of header key/value
+pairs. Saved secrets and header values show as set, not as text.
+
 Explain whether removing an instance revokes its exclusive credential or
 leaves an explicitly attached existing integration connection intact.
 Existing Integrations settings remain the place to manage those connections.
@@ -332,6 +427,8 @@ actions. The page must not imply that instances are shared with a workspace.
    generic type/adapter contract and validate it with more than one auth
    and execution pattern. Unsupported sources
    remain visibly unsupported; catalog membership alone is not support.
+   The generic MCP Server type, then HTTP API, can prove multiple instances
+   without depending on an external source.
 2. **Identity and lifecycle.** Add instance metadata and source bindings,
    authorization and pending/reconnect/delete handling. For Connect,
    expand source storage and callbacks to key by stable connection ID; keep
@@ -369,6 +466,11 @@ actions. The page must not imply that instances are shared with a workspace.
 - Type discovery describes capabilities, authentication and tools, and
   execution selects the matching type's executor and the selected instance's
   credential. Unsupported types do not appear runnable.
+- HTTP API and MCP Server each work with all four authentication methods,
+  with and without extra headers. Two instances of one URL use their own
+  credentials. Forbidden or duplicate headers, private addresses, path
+  escapes and cross-origin redirects are refused, and editing the URL never
+  sends the old secret to it.
 - Two different accounts of one supported integration can be created,
   named, found by purpose, selected, executed and removed independently;
   results prove the selected account was used, not just that a call worked.
@@ -428,6 +530,14 @@ grant is not the same as creating an independently revocable credential.
 The first rollout must prove both type-driven dispatch and credential
 isolation, not just display multiple metadata rows.
 
+**Generic type review:** MCP Server is the best first proof, since custom
+servers, guarded transport and egress already exist. HTTP API carries more
+risk: an agent can reach every endpoint the credential allows, so a narrowly
+scoped credential, the base-path limit and method approval are the controls.
+A remote API can also echo request credentials in a response; redact exact
+configured secrets from responses, and do not treat that as complete
+protection against encoded echoes.
+
 **Search review:** the requested BM25 ranking is feasible for a bounded
 owner corpus, but neither the existing catalog GIN index nor the separate
 teammate ranker proves a production backend implementation. The 200-instance
@@ -452,5 +562,8 @@ are design requirements, not implemented fixes.
 workspace-shared ownership; choose the first supported provider and its
 initial operation set; confirm whether existing connections are imported or
 explicitly attached; approve the per-owner cap and write approval policy;
-and verify the external Connect service's multi-account contract. These are
+and verify the external Connect service's multi-account contract. For the
+generic types, confirm whether private-network destinations must be supported
+(this proposal refuses them outside local development) and whether HTTP API
+`GET` calls may run without approval. These are
 product and dependency decisions, not facts established by this repository.
