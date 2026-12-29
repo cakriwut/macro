@@ -5,15 +5,16 @@ Status: proposed; not implemented or approved for rollout.
 ## Summary
 
 Add **Support**, a team-owned workspace for handling customer requests in Macro.
-Requests arrive through WhatsApp, Telegram, or Azure DevOps Work Items, but a
-third-party integration platform owns channel connectivity and transport.
-Macro pulls normalized events, creates or updates tickets, and lets a person or
-agent triage, investigate, collaborate, and prepare replies. Macro submits
-approved outbound commands to that platform; it never sends directly to these
-providers.
+Requests arrive through WhatsApp, Telegram, or Azure DevOps Work Items.
+WhatsApp reuses Macro's existing linked-device/session and external-chat
+foundation, enhanced for a dedicated team-owned support account. Telegram and
+Azure DevOps use a third-party integration platform for connectivity and
+transport. Both paths feed one Support workflow for ticket intake, triage,
+collaboration, and approved replies. No second WhatsApp connector is introduced.
 
-Support is not a CRM sales pipeline, a personal mailbox, or an external chat.
-It has its own lifecycle and permissions, with optional CRM associations and
+Support is not a CRM sales pipeline or personal mailbox. It adds a ticket
+lifecycle and team permissions above public conversations, with optional CRM
+associations and
 reusable database editing for custom ticket fields. The mailbox analogy is the
 interaction model: queue, conversation, composer, assignment, and delivery state.
 
@@ -29,7 +30,7 @@ Support already exists.
 | CRM | [Customers guide](../agent-guide/crm.md), [`Pipeline`](../../crates/databases/crm/core/src/pipelines.rs), [`createPipelineApi`](../../apps/web/src/features/crm/queries/pipeline-data.ts) | Reuse customer/contact selection and record navigation. Generic pipelines already support free-form rows, but do not provide a support conversation, transport receipts, or ticket lifecycle. |
 | Databases | [Storage boundary](../../crates/databases/databases/README.md#storage-and-app-entities), [`DatabaseApi`](../../apps/web/src/features/database/core/api.ts) | Reuse typed custom fields, schema, row pagination, versions, and the shared editor. A host authorizes storage; a backing database does not automatically become an app entity. |
 | Email | [Frontend](../architecture/email.md), [backend](../architecture/email-backend.md) | Follow separate message/thread/composer contracts and durable command/projection workflows. Do not write support events into email tables or assume email rendering/recipient rules fit chat or work items. |
-| External chats | [Architecture](../architecture/external-chats.md), [`ChatProvider`](../../crates/comms/external_chat/core/src/ports.rs) | Macro already has WhatsApp chats. Their personal-account membership, ownership, sharing, and send authorization differ from a team support connection. Do not repurpose those tables or add a parallel direct-provider transport. |
+| External chats and WhatsApp | [External chats](../architecture/external-chats.md), [linked devices](../architecture/whatsapp-linked-devices.md), [`ChatProvider`](../../crates/comms/external_chat/core/src/ports.rs) | Reuse pairing, encrypted sessions, socket workers, durable ingestion, public messages/media, and send tracking. Extend ownership/access explicitly for team support; preserve existing personal accounts and chats. Do not create another WhatsApp transport or duplicate public message storage. |
 | Events and agents | [Event streams](../architecture/event-streams.md), [agent permissions](../architecture/agent-permissions-gate.md) | Reuse authorized invalidation and SDK/agent entry points. SSE has limited replay and cannot replace durable ticket ingestion or delivery reconciliation. Existing agent permission gating is not universal; Support must enforce its own send approval. |
 
 The repository review found no support-ticket feature or Telegram/Azure DevOps
@@ -41,15 +42,18 @@ not proof that no unrelated integration exists elsewhere.
 One Support workspace belongs to one team and may have multiple connections.
 The initial release supports:
 
-- Pull-based intake for all three channel types through one normalized bridge.
+- WhatsApp intake through the existing durable linked-device foundation;
+  pull-based Telegram/Azure DevOps intake through a normalized bridge.
 - Source, requester, assignment, priority, tags, status, and CRM associations.
 - A conversation timeline with customer messages, public replies, internal
   notes, attachment states, and operational audit events.
 - Human replies, agent drafts, explicit approval, and visible delivery failures.
-- Queue views, search, custom fields, and a connector health screen.
+- A dedicated Support rail destination with inbox-style search, ticket viewing,
+  responses, queue views, custom fields, and connection health.
 - Azure DevOps comments plus an explicit, revision-checked work-item state action.
 
-No direct WhatsApp pairing, Telegram bot management, Azure OAuth, customer portal,
+WhatsApp support-account pairing is included by extending the existing flow.
+No new WhatsApp protocol implementation, Telegram bot management, Azure OAuth, customer portal,
 voice transport, billing, full work-item mirroring, automated cross-channel
 identity merging, or SLA calendar/escalation engine. First-response and resolution
 timestamps are included; business-hour SLA policies and reporting are later work.
@@ -59,12 +63,41 @@ There is no automatic public reply or bulk send in the first release.
 
 ### Support workspace
 
-Add a lazy-loaded Support destination beside Customers and Email, available only
+Add a dedicated **Support** inbox button to Macro's application rail beside
+Customers and Email, not a submenu of External or Customers. Mount the
+lazy-loaded Support feature at the proposed `/app/support` route, available only
 to authorized members. Do not require CRM access to use Support.
+
+The rail button uses the shared navigation component, selected state, icon,
+accessible label, and sidebar customization behavior. Its badge counts authorized
+unread active tickets, not all messages; internal-only activity never contributes
+for a Viewer. The command menu also exposes **Go to Support**. On mobile expose
+Support in the bottom dock or **More views** using the existing navigation pattern.
+Feature-off and access-denied routes reveal neither ticket data nor badge counts.
 
 Desktop uses the existing mailbox-style split interaction: saved queues on the
 left, ticket rows in the active pane, and a selected ticket's conversation and
 details. Opening in another split follows existing navigation behavior.
+
+```text
+App rail       Support sidebar       Inbox pane             Ticket pane
+[Support] -->  workspace / queues     Search + filters       Header / assignment
+               connections           Ticket rows            Public conversation
+               admin settings        Paging / unread        Reply | Internal note
+                                                           Details / delivery
+```
+
+The inbox header keeps **Search tickets**, filters, and sort controls available
+while a ticket is selected. Search results show authorized matching snippets and
+channel badges; opening a result focuses its matching message when applicable.
+Changing search/filter starts a fresh server query. Empty results offer Clear
+search; load failures offer Retry and never masquerade as an empty inbox.
+
+Ticket selection has a proposed `/app/support/ticket/:ticketId` deep link.
+Back/Forward, return from detail, and split navigation preserve workspace, queue,
+search, filters, selected row, and scroll position within the current account.
+Direct links authorize the workspace/ticket before showing details. Previous
+and Next navigate the current filtered inbox, not an unrelated global ordering.
 
 Default queues are **Unassigned**, **Assigned to me**, **All active**,
 **Waiting on customer**, and **Resolved**. Filters include status, priority,
@@ -93,6 +126,13 @@ Reply is the default for a support agent with send permission; an internal note
 draft never changes into a public draft implicitly. Drafts persist by author,
 ticket, and mode. A failed refresh after a committed action must not invite a
 retry that creates a second reply.
+
+WhatsApp replies visibly say **Reply as [support account]**, with the verified
+sending identity shown before Send. Every authorized responder uses that same
+team account; assignment changes the responsible Macro member, not the customer's
+sender identity. Public replies show their Macro author to teammates, with
+queued/sent/failed/unknown state and agent-draft review actions in the ticket pane.
+Users do not need to open External or a third-party tool to view or respond.
 
 On phones, the queue and ticket are separate full-screen views with Back
 preserving queue position. Details and filters use existing sheets/drawers.
@@ -128,7 +168,8 @@ participants may differ per message, but are not separate tickets automatically.
 Azure DevOps uses the scoped work-item ID as its conversation binding. Unrelated
 issues are never split by agent guessing. In v1 a support agent can explicitly
 **Start follow-up from this message**: atomically close the prior ticket, create
-a linked ticket, transfer the selected new customer message, and repoint the
+a linked ticket, transfer the selected new customer message's ticket reference,
+and repoint the
 active conversation binding. Older messages remain on the prior ticket, with
 an authorized link for context. Object identities retain their ticket mapping
 so a later edit updates the right timeline. Refuse this action if it would move
@@ -147,7 +188,7 @@ Display channel badges from that identity, not editable tags. Tags categorize
 work; changing a tag cannot reroute a reply.
 
 The requester is the initiating external identity; every timeline item also
-retains its actual author. Identify a person by the bridge's stable,
+retains its actual author. Identify a person by the transport's stable,
 connection-scoped external principal ID, not display name or an assumed email.
 For a work item, the requester is its reported author, while comment authors may
 be different. Preserve unavailable/unknown author information explicitly.
@@ -159,23 +200,85 @@ or chat identities to invent email addresses. Linking does not grant CRM access
 or change CRM email-contribution consent; denied linked records reveal no names,
 logos, or previews. CRM records likewise do not grant support access.
 
-## Third-party boundary and proposed contract
+## Transport boundary and proposed contract
 
 ```text
-WhatsApp / Telegram / Azure DevOps
-              |
-      third-party integration platform
-       | normalized durable event feed
-       |                 ^ outbound commands
-       v                 |
- Macro poller -> durable inbox -> Support domain -> durable outbox
-                                  |
-                        tickets / conversation / custom fields
-                                  |
-                         Macro UI and authorized agents
+WhatsApp <-> existing session service / external-chat public store
+                              | durable change references   ^
+                              v                             | approved sends
+                        Support domain ---------------------+
+                              ^                             |
+                              | durable inbox               | commands
+Telegram / Azure DevOps <-> third-party bridge <-> Macro poller / outbox
+                              |
+                     tickets / notes / custom fields
+                              |
+                   Support inbox UI and authorized agents
 ```
 
-The platform owns provider authentication, channel enrollment, provider IDs,
+### Team WhatsApp on the existing foundation
+
+An administrator pairs a dedicated support WhatsApp account using the existing
+QR/passkey flow. Reuse `whatsapp_session_service`, its KMS-backed device store,
+account leases, generation fences, socket client, roster, inbound replay, history
+import, and send-outcome tracking. No bridge or second WhatsApp worker is needed.
+Self-hosted activation requires the existing service, database migrations,
+KMS configuration, and outbound connectivity; the Support flag alone is not enough.
+
+Introduce an explicit personal-versus-support account ownership scope with
+mutually exclusive owners. A support account references its workspace/team and
+is not the pairing administrator's personal account. Pairing requires workspace
+Admin and an interactive human session. Verify the paired identity and prevent
+one device identity from being registered simultaneously as personal and support
+or into another workspace. Do not silently migrate a personal connection.
+
+The administrator explicitly adds direct chats/groups to the support inbox;
+reusing the existing roster does not authorize automatic import of every chat on
+the account. Only enrolled conversations generate tickets or support search
+results. Historical import remains explicit, phone-dependent, and bounded by
+the existing 500-message/90-day policy until separately reviewed.
+
+Extend external-chat ownership/access with a support-owned scope. Its public
+messages, revisions, tombstones, attachments, and send intents remain in the
+existing foundation. Support binds tickets to stable public message IDs and
+conversation ranges; it does not copy WhatsApp bodies into `support_messages`.
+Support-specific read tracking is per ticket, independent of personal chat reads.
+Durable change references drive idempotent ticket projection, not transient
+`NOTIFY`/gateway events alone. A source commit and its support change reference
+must be atomic or backed by an equivalent durable revision journal.
+
+Authorized workspace responders may send through that support account, including
+direct chats. This is a new scoped authorization path, not removal of today's
+personal-account sender check. Support rechecks membership, send permission,
+approval, connection generation, enrolled conversation, and remote posting
+eligibility before enqueue and dispatch. The customer sees the support account;
+Macro stores the acting member/agent and approving person on the command/audit.
+An agent cannot use the existing personal-send endpoint to bypass Support approval.
+
+Team-owned chats use workspace role checks on every generic external-chat route
+as well as Support routes. Disable independent person/link/channel sharing,
+personal adoption, and personal-account sending for this scope. They do not appear
+in the personal External list or mention picker as independently shareable chats.
+Personal chats retain their existing ownership, sharing, and sender behavior.
+Ticket closure/follow-up changes its conversation range, not the public source
+message identity; edits still target the ticket holding that reference.
+Support owns ticket unread indicators and notifications for this scope. Suppress
+the personal External notification fan-out for support-owned chats; durable
+support effects publish only to currently authorized audiences and do not send
+both chat and ticket notifications for one event. Generic invalidations cannot
+expose a team conversation to personal chat subscribers.
+
+Reuse existing WhatsApp send idempotency and no-disconnect-retry behavior.
+One Support command maps uniquely to one underlying send intent. Unknown after
+dispatch stays unknown until an echo or authoritative evidence settles it;
+never replay the provider effect merely because Support projection failed.
+Disconnection/re-pairing requires an Admin, fences support dispatch, and retains
+authorized ticket history. Do not promise this linked-device path the business
+API's template or delivery capabilities; expose only actual supported actions.
+
+### Third-party bridge for Telegram and Azure DevOps
+
+For these channels the platform owns provider authentication, channel enrollment, provider IDs,
 payload normalization, provider rate limits, allowed send windows/templates,
 attachment retrieval, and actual delivery. Macro owns bridge credentials,
 connection authorization, polling, ticket policy, approvals, and audit.
@@ -184,12 +287,14 @@ lookup. A bridge without these guarantees is not eligible for production intake.
 
 ### Connection contract
 
-Each Macro connection binds one team/workspace, one bridge account, one channel,
-and one stable external scope: a messaging inbox/bot account or an Azure
+Each Macro connection binds one team/workspace, one channel, one transport kind
+(`whatsapp_linked` or `bridge`), and one stable external scope. Linked WhatsApp
+references the support-owned account; bridge connections reference a bridge
+account and a Telegram inbox/bot account or an Azure
 organization/project scope. Similar work-item IDs in different projects are
 different conversations. Multiple connections are never deduplicated globally.
 
-Setup verifies the bridge identity and capabilities before activating intake.
+Setup verifies the linked account or bridge identity and capabilities before activating intake.
 Capabilities declare public text replies, attachments and size/type limits,
 edit/delete observations, delivery states, history availability, work-item
 updates, and conditional revisions. The UI hides unsupported actions; the domain
@@ -197,6 +302,10 @@ also refuses them with an explicit reason. A read-only connection can still
 import and process tickets using notes and local workflow.
 
 ### Pull feed
+
+This feed contract applies to bridge connections only. The WhatsApp adapter
+maps existing durable public-message revisions and send receipts into the same
+Support event vocabulary without fabricating a remote polling cursor.
 
 The proposed bridge API supplies a bounded page of events after an opaque cursor,
 plus the next cursor, replay-retention information, and current capabilities.
@@ -237,9 +346,15 @@ For messaging, the connected business account and verified staff identities are
 staff; other conversation participants are customers unless explicitly classified
 otherwise. For Azure, the reported author is the default customer identity,
 verified internal principals are staff, and other commenters remain unknown.
-The bridge contract must supply stable identity evidence for these rules.
+Both adapters must supply stable identity evidence for these rules. Linked
+WhatsApp uses the existing verified phone/LID aliases and from-me identity;
+the approved command carries the separate Macro actor attribution.
 
 ### Outbound commands
+
+Support records a transport-neutral approved intent before either adapter runs.
+Linked WhatsApp enqueues through the extended authorized external-chat/WhatsApp
+service using the existing send identity/digest; bridge submission follows below.
 
 Macro submits a command with its stable `commandId`, conversation binding,
 public content or supported work-item operation,
@@ -280,6 +395,10 @@ disposition erases a known provider effect or turns uncertainty into success.
 
 ## Durable ingestion and processing
 
+The following page-capture steps apply to bridge connections. WhatsApp keeps its
+existing durable ingest before provider ACK, then projects durable change
+references into Support. Neither path relies on SSE replay for correctness.
+
 1. Claim a connection poll lease at its current generation. Fetch one bounded
    page outside a database transaction, honoring bridge backoff.
 2. Commit the raw event envelopes, their dedupe keys, and the next cursor
@@ -311,7 +430,7 @@ On cursor expiry or a feed gap, set **Reconciliation required**, retain existing
 tickets, and require a bridge-supported snapshot/resume operation. Never silently
 restart at "now" and report healthy synchronization.
 
-Disconnect stops new pulls and undispatched commands, retaining authorized
+For bridge connections, disconnect stops new pulls and undispatched commands, retaining authorized
 history. Reconnect validates the same stable bridge scope and preserves its
 cursor; switching accounts requires a new connection and fresh import.
 Disconnection cannot retract an already accepted send: reconcile it explicitly.
@@ -321,22 +440,22 @@ Disconnection cannot retract an already accepted send: reconcile it explicitly.
 Use a Support domain family, provisionally `crates/comms/support/{core,inbound,outbound}`.
 Core owns authorization, ticket transitions, identity/binding policy, approvals,
 and command disposition. Inbound contains HTTP, polling/worker entry points, and
-agent adapters. Outbound implements bridge, repository, storage, and notification
+agent adapters. Outbound implements linked-WhatsApp, bridge, repository, storage, and notification
 ports. Compose it in an existing service such as DSS after checking worker and
 resource isolation; a new deployable service is not assumed by this proposal.
 
 | Proposed data | Responsibility |
 | --- | --- |
 | `support_entities` | Workspace identity, team, owner, name, lifecycle, backing `database_id`; new entity naming follows the database pattern |
-| `support_connections` | Workspace binding, stable bridge scope, capabilities, generation, cursor, health; secret references only |
+| `support_connections` | Workspace, transport kind, linked support-account or bridge binding, capabilities, generation, health; bridge cursor only for bridge connections; secret references only |
 | `support_tickets` | Workspace, reference, title, requester, assignee, status, priority, tags, timestamps, optimistic version, custom-field row ID |
-| `support_conversations` | Unique connection/conversation binding and its current active ticket; prior-ticket links for closed follow-ups |
+| `support_conversations` | Unique connection/conversation binding, optional external-chat ID, active ticket and ticket/message-range references; prior-ticket links for follow-ups |
 | `support_requesters` / identities | Workspace-scoped external identities and explicit CRM associations |
-| `support_messages` | Ticket, author, public/internal visibility, revision/tombstone, source identity or command correlation |
-| `support_event_inbox` | Durable captured envelopes, dedupe/integrity metadata, projection state, quarantine |
+| `support_messages` | Internal notes and bridge public messages with visibility, revision, and correlation; WhatsApp public content stays in external-chat storage and is referenced, not copied |
+| `support_event_inbox` | Captured bridge envelopes or durable WhatsApp change references, dedupe/integrity metadata, projection state, quarantine |
 | `support_commands` / approvals | Immutable outbound intent, payload digest, destination, approver, expiry, generation, receipt/disposition |
 | `support_effects` / audit | Durable notifications/invalidations and immutable operational action history |
-| `support_attachments` / read state | Protected file lifecycle and per-viewer unread position |
+| `support_attachments` / read state | Protected file lifecycle or references to protected external-chat media, plus per-ticket/viewer unread position |
 
 Operational ticket fields are canonical in the Support domain, not duplicated
 as editable database cells. A workspace provisions reusable core storage for
@@ -349,6 +468,13 @@ custom-field views through a Support-owned `DatabaseApi` adapter. It restricts
 operations to authorized workspace tables and bound rows, forbids row creation
 and deletion outside ticket commands, and does not expose backing storage via
 ordinary database routes or Soup.
+
+The Support timeline adapter composes referenced WhatsApp public messages or
+bridge messages with internal notes into one authorized paginated source.
+Internal notes never enter external-chat messages or provider send queues.
+Search indexes authorized projections of canonical public content; it is a
+derived index, not a second independently editable message store. Source edits,
+deletions, retention, and access changes invalidate that index and its snippets.
 
 The Support queue composes operational fields with custom values through its
 own paginated API. Do not fake status columns by copying values into cells, or
@@ -457,6 +583,10 @@ once. Infrastructure/static service addresses follow typed service URLs; no
 invented per-channel host environment variables. Connection-controlled endpoints
 need an approved HTTPS bridge identity and a restricted fetch adapter, not an
 arbitrary URL/proxy facility.
+WhatsApp session material stays in its existing encrypted device store, with
+the session service's KMS permissions; neither responders nor the pairing Admin
+receive reusable device credentials. Extend the ownership/access model, not the
+encryption or protocol implementation.
 
 Attachments are authorized through the ticket's workspace and note visibility.
 Use existing storage primitives only after verifying protected reads and
@@ -465,11 +595,21 @@ whose access cannot be revoked after disclosure; that is not sufficient here.
 Support needs an authenticated attachment access path, bounded downloads,
 malware/content checks, and visible pending/rejected/failed states. Missing safe
 file access blocks attachment launch, not text-only tickets.
+For support-owned WhatsApp conversations, enforce this at the underlying media
+storage/import and every file-reading route, not just a proxy on the ticket UI.
+An old raw static-file URL must not bypass the workspace policy. The scope-aware
+storage extension preserves personal-chat behavior and is a prerequisite to
+importing any support media bytes; before it ships, keep only text and visible
+unsupported attachment references.
 
 An administrator selects retention before connection activation; absence blocks
 activation rather than retaining indefinitely. The retention implementation
 covers raw events, message content, attachments, drafts, audit, and receipts,
-with a documented minimal dedupe/tombstone horizon covering bridge replay.
+with a documented minimal dedupe/tombstone horizon covering bridge replay and
+linked-device history/replay. WhatsApp public-message cleanup must act on its
+canonical external-chat storage and derived indexes, not just ticket references.
+Retain the minimum source tombstones needed to prevent historical reimport;
+personal conversations are outside the workspace's retention authority.
 Deletion tombstones prevent replay resurrection. An external deletion redacts
 the matching public body/file access while retaining non-content audit facts.
 Macro-only deletion never issues a provider deletion implicitly.
@@ -485,7 +625,8 @@ receipt facts needed for outcome recovery.
 Expose workspace-scoped ticket listing/detail, timeline pagination, custom-field
 schema/ops, ticket commands, drafts, approval, command receipts, and connection
 health. Admin-only endpoints handle setup, disconnect, quarantine replay, and
-reconciliation. Do not expose raw bridge credentials or raw captured payloads to
+reconciliation, plus support-account pairing and conversation enrollment.
+Do not expose raw bridge/session credentials or raw captured payloads to
 ordinary ticket readers.
 
 Mutation results distinguish committed local state, pending external effect,
@@ -495,16 +636,18 @@ loaded content with an explicit retry; there are no successful empty fallbacks.
 
 Generate SDK DTOs from backend definitions. SDK methods use workspace/ticket/
 connection handles, not raw-ID-only public methods. Human UI and agents call
-the same Support service; neither calls the bridge directly. Register explicit
+the same Support service; neither calls the bridge or session worker directly. Register explicit
 read, triage, note, draft, approved-send, and work-item capabilities in the
 existing agent catalog, with auditable actor/session attribution.
 
 ## Reliability, observability, and acceptance
 
 Use one correlated trace across UI action, domain command, outbox submission,
-and bridge receipt where trace propagation is supported. Poll rounds have
+and transport receipt where trace propagation is supported. Poll rounds have
 separate spans for fetch, capture, and projection. Delayed receipts link to the
 original command trace if the bridge cannot carry its parent.
+Linked WhatsApp traces join existing session ingest/dispatch spans through
+durable change/command references and preserve opaque actor attribution.
 
 Searchable fields include opaque workspace/ticket/connection/command/event IDs,
 generation, revision, counts, durations, retries, and outcome. Never trace
@@ -513,15 +656,19 @@ attachment contents. Metrics have low-cardinality channel/outcome labels,
 not per-ticket IDs.
 
 Monitor cursor age, oldest unprojected event, quarantines, duplicate/integrity
-conflicts, bridge throttling, pending/unknown sends, and notification lag.
-Health exposes last successful pull and specific degraded states to admins;
+conflicts, bridge throttling, WhatsApp lease/connectivity/KMS failures,
+pending/unknown sends, and notification lag.
+Health exposes last successful pull or linked-session activity and degraded states to admins;
 ticket users see whether their reply destination is unavailable.
 
 Acceptance must demonstrate:
 
 | Scenario | Required result |
 | --- | --- |
-| One new request per channel | Correct source/requester, one ticket, and usable human/agent handling without direct provider calls |
+| One new request per channel | Correct source/requester, one ticket; WhatsApp uses the existing foundation, Telegram/Azure use only the bridge |
+| Two team members reply to a WhatsApp direct chat | Both authorized replies use the support account; actual Macro actors are audited; no personal linking needed |
+| Personal and support account isolation | No implicit migration, identity reuse, personal-chat access expansion, generic-route bypass, or independent team-chat sharing |
+| WhatsApp canonical message edit/delete/history and projection replay | One public message store; correct ticket-range references and index invalidation; no duplicate body or send |
 | Concurrent first events, replay, or crash at capture/projection/dispatch | No duplicate active ticket, message, notification, or public effect |
 | Edit/delete before create, late receipt, outbound echo | Correct revision/tombstone and one correlated reply |
 | One invalid event, expired cursor, bridge outage | Unrelated tickets progress; quarantine or reconciliation is visible; no silent lost intake |
@@ -531,19 +678,23 @@ Acceptance must demonstrate:
 | Closed follow-up and historical import | Correct ticket linkage; no history-driven reopen or notification flood |
 | Retention, deletion, and reconnect during active workers | No resurrection, stale-generation write, or untracked accepted send |
 | Desktop and phone triage/reply/failure recovery | Correct mode/destination and preserved queue navigation |
+| Support rail, inbox search, result selection, and Back/Forward | Authorized badges/snippets, correct ticket/message, preserved filtered inbox state and responsive navigation |
 
 Initial load targets, to be measured rather than asserted: at 100,000 retained
 tickets and 1,000,000 messages per workspace, a 50-ticket queue page and a
 50-message timeline page each complete within 500 ms server-side p95 in the
-representative local load fixture. With a healthy bridge, adequate worker
+representative local load fixture. With a healthy transport, adequate worker
 capacity, and no throttling, live intake appears within 60 seconds p95 after
-feed availability. Measure at N and 2N, including custom-field filters,
+durable source availability. Measure at N and 2N, including custom-field filters,
 permission predicates, and a hot conversation. Query-writing and database review
 must record actual index-backed plans before implementation is committed.
 
 ## Delivery sequence and decisions
 
-1. **Contract and risk spike:** validate a bridge fixture for all channels,
+1. **Contract and risk spike:** validate the existing linked-device extension for
+   team ownership, pairing identity isolation, shared direct-chat sends, canonical
+   message references, durable changes, generic-route authorization, protected
+   media, and retention. Validate a bridge fixture for Telegram/Azure,
    durable cursors/replay, revisions/tombstones, idempotent sends, unknown-outcome
    lookup, protected attachments, work-item conflicts, and identity stability.
    Provider-specific constraints must survive normalization. Evaluate
@@ -553,7 +704,8 @@ must record actual index-backed plans before implementation is committed.
    transaction/provisioning boundary. If they cannot, revise the composition
    before implementation rather than claiming cross-store atomicity.
 2. **Read-only intake:** workspace access, text tickets, attribution, queue,
-   timeline, notes, local triage, health, quarantine/reconciliation, and history
+   dedicated Support rail, inbox search/detail, timeline, notes, local triage,
+   support-account setup/enrollment, health, quarantine/reconciliation, and history
    import. Include retention activation checks, purge/tombstone mechanics,
    deletion/fencing, and authorized notifications/invalidation before storing
    any live content. Read-only is explicitly labeled, not presented as full
@@ -571,15 +723,20 @@ PostHog flag together, with API/tool/worker gates as well as UI gates. This
 documentation change creates no flag or live connection. Start with controlled
 fixtures, then a reviewed pilot. Rollback prevents new intake/sends and leaves
 existing history/receipts inspectable for reconciliation; it never drops data.
+Support gating must not disable existing personal WhatsApp traffic. Conversely,
+turning off `enable-whatsapp-linked` only hides the personal External UI; it is
+not a control for Support intake or shared-account dispatch.
 
 **Rejected alternatives:** a generic CRM pipeline alone cannot own durable
 conversation/send semantics; email tables impose the wrong provider/recipient
-model; existing external chats impose personal-account send semantics; direct
-provider adapters duplicate the explicitly external transport responsibility.
+model; using personal external-chat sharing unchanged cannot authorize team
+replies; a second WhatsApp connector duplicates an existing foundation.
+Direct Telegram/Azure adapters are outside the selected bridge boundary.
 A new standalone helpdesk service is unnecessary until deployment isolation
 measurements justify it.
 
-Before implementation, select the bridge and finalize feed retention, payload
+Before implementation, validate the team WhatsApp extension, select the
+Telegram/Azure bridge, and finalize feed retention, payload
 limits, conditional work-item updates, external sender identity, attachment
 protection, and permitted channel actions. These are contract gates, not fallback
 paths. Product defaults in this proposal are one active ticket per conversation,
@@ -592,11 +749,14 @@ This section records the author review and a separate design-review pass, not
 implementation verification or product approval. The independent pass identified
 direction attribution, confirmed-delivery requirements, retention sequencing,
 visibility, and conversation lifetime gaps; the revisions below address them.
-Bridge and transaction feasibility remain explicit adoption gates.
+Bridge, team WhatsApp authorization/storage, and transaction feasibility remain
+explicit adoption gates. This revision incorporates the direction to reuse
+linked WhatsApp and provide a dedicated Support inbox rail; these extensions are
+proposed, not already supported by today's personal-chat implementation.
 
 | Concern | Disposition in this proposal |
 | --- | --- |
-| Rebuild an existing messaging feature | Keep Support as a team workflow; use third-party transport without altering existing WhatsApp chats |
+| Rebuild an existing messaging feature | Extend the existing WhatsApp foundation for a dedicated team account; use a bridge only for Telegram/Azure; preserve personal-chat behavior |
 | Duplicate canonical fields across Support and database | Store operational fields once; reuse custom-field storage/editor; defer virtual-column editor extension |
 | Treat bridge acceptance as successful delivery | Track receipts, correlate echoes, and reconcile unknown outcomes before retry |
 | Lose events while processing a bad item | Atomically capture page/cursor before independent projection; quarantine dependent object changes |
@@ -613,3 +773,6 @@ Bridge and transaction feasibility remain explicit adoption gates.
 | Reopen one conversation forever without separate issue metrics | Handling-cycle timestamps and explicit close/start-follow-up action in v1 |
 | Agent impersonates human approval | Interactive human approval endpoint rejects scoped/agent credentials |
 | Assume search or cross-store atomicity is already solved | Search/index and shared transaction feasibility are required spike outputs |
+| Share a personal chat and assume teammates can reply as its owner | Explicit support-owned account and team send path, with current authorization and mandatory approval |
+| Bypass Support through generic chat/media routes | Scope-aware access on underlying routes/storage; disable independent sharing for support-owned chats |
+| Add tickets without an inbox navigation experience | Dedicated Support rail, search/list/detail/reply composition, deep links, and phone dock/detail parity |
