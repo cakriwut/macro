@@ -74,3 +74,5 @@ CRM: [selective email contribution design](design/crm-selective-email-contributi
 Routines: [redesign from the bug history](design/routines-redesign.md) (proposed).
 
 Artifacts: [platform design](design/artifacts-platform.md) (concept agreed; implementation in progress).
+
+External chats: [Telegram as a second provider](design/telegram-external-chats.md) (proposed).
