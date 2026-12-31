@@ -156,7 +156,10 @@ Identity rules:
   per account. Access hashes are not portable between accounts.
 - A basic group upgraded to a supergroup gets a new id and message sequence.
   The adapter moves `remote_id` on the migration service message, keeping the
-  entity, shares and history.
+  entity, shares and history. It also keeps the old peer in a provider table:
+  Telegram leaves the earlier messages there, so history import reads the
+  supergroup first, then the basic group, with the peer in its cursor. Every
+  `source_id` carries its peer, so the two sequences never collide.
 - Message ids in private chats and basic groups are per account. **Decision:** in
   v1 only the chat owner's account observes and sends in a chat, so
   `(chat, person, source id)` stays unambiguous.
