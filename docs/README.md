@@ -71,6 +71,8 @@ CAPTCHA vision lab: [Kimi vision smoke test on loopback challenge families](desi
 
 CRM: [selective email contribution design](design/crm-selective-email-contribution.md).
 
+Customer assets: [contracts, licences, and deployments](design/customer-assets.md) (proposed).
+
 Routines: [redesign from the bug history](design/routines-redesign.md) (proposed).
 
 Artifacts: [platform design](design/artifacts-platform.md) (concept agreed; implementation in progress).
