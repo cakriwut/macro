@@ -1,5 +1,9 @@
 # Pull requests
 
+Reviews lists GitHub pull requests and, where the server is set up for it, Azure
+DevOps ones. Everything here is about GitHub except the last section,
+[Azure DevOps pull requests](#azure-devops-pull-requests).
+
 ## Pull requests — `/app/reviews/pr/<foreignEntityId>`
 
 Opening **Reviews** from the mobile dock or its **More** drawer starts on **Pull
@@ -504,3 +508,48 @@ including departed members, while unavailable provider reads retain stored facts
 The PR page reads this server-owned field without a separate stack query. Derived
 branch-chain discovery remains absent because stored head/base fields have no
 traversal indexes.
+
+## Azure DevOps pull requests
+
+Where the server offers Azure DevOps, the Reviews header has a **GitHub / Azure
+DevOps** switch. The choice is remembered on the device. A link to a GitHub pull
+request always opens the GitHub view. Without a connected account the list shows
+**Connect Azure DevOps** with a **Connect** button, the same sign-in as in
+[Settings](settings.md). How it works is in
+[integration accounts](../architecture/integration-accounts.md#azure-devops).
+
+The sidebar has **Reviewing me** (the default), **Created by me** and **All pull
+requests**. **Reviewing me** counts you, not a group you belong to. The tabs are
+**Active**, **Completed** and **Abandoned**. Changing either returns to the list.
+Search looks only through the list already loaded: every word must appear in the
+title, repository, author, branches or `#number`. The list reads every
+organization your account reaches, up to 200 pull requests from each, and a line
+above it names any it could not reach.
+
+A row shows the title, repository, number, author, branches, review state and
+approvals, with **Draft** and **Conflicts** badges. The open pull request has no
+address of its own, so a reload returns to the list and it can't be linked to;
+use **Open in Azure DevOps**.
+
+The page is one column: description, reviewers with their votes, **Agent
+sessions**, changed files, comments, and Azure DevOps's own events under
+**Activity**.
+
+- **Vote** sets your vote: **Approve**, **Approve with suggestions**, **Wait for
+  author**, **Reject** or **Reset vote**. It is off unless the pull request is
+  active.
+- **Comment** starts a general thread and **Reply** answers one. Cmd/Ctrl+Enter
+  posts. A comment that fails to post keeps its text.
+- **Ask Macro** opens a chat whose draft describes the pull request. Nothing is
+  sent until you add your question and send it.
+- **Start coding agent**, for active pull requests, opens the composer in Code
+  with a similar draft that ends at **Instruction:**. A Cursor agent is set to
+  the pull request's repository and source branch; any other agent reads them in
+  the draft. The agent may be refused a push to the source branch and push a new
+  branch instead; the draft tells it to say so.
+
+A conversation started either way is listed under **Agent sessions**.
+
+Votes and comments are posted to Azure DevOps under your own name. Changed files
+are listed by name: there is no diff. Completing, abandoning, resolving a thread
+and commenting on a line are done in Azure DevOps.

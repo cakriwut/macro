@@ -1800,6 +1800,11 @@ message ID, including replies. Existing description mentions remain unchanged.
 The local override is `VITE_ENABLE_TASK_SOURCE_PROPERTY=true`; development builds
 enable the experiment by default, while production defers to PostHog.
 
+A channel message shows the tasks whose Source it is; see
+[tasks created from a message](channels.md#tasks-created-from-a-message). A task
+created from a [Support ticket](support.md#handing-a-ticket-on) gets no Source:
+its description starts with the ticket's link.
+
 Open the linked item from Source, or use its picker to replace or clear the value.
 A task opened without a source preset can add **Source** through **Add property**
 and select an existing Macro item, such as a document or task. Source uses the same

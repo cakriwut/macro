@@ -11,9 +11,24 @@
 
 Docs that belong to one app, service, or crate live next to its code.
 
-External chats: [architecture](architecture/external-chats.md), its WhatsApp
-provider ([linked devices](architecture/whatsapp-linked-devices.md)) and the
+**Self-hosted Macro:** start at [the overview](architecture/self-hosted.md). It
+lists every feature the self-hosted build adds and says where its code is. To
+configure a deployment, see [Self-hosting](guides/self-hosting.md).
+
+External chats: [architecture](architecture/external-chats.md), its providers
+([WhatsApp linked devices](architecture/whatsapp-linked-devices.md) and
+[Telegram linked accounts](architecture/telegram-linked-accounts.md)) and the
 [External view walkthrough](agent-guide/external.md).
+
+Connectors: [architecture](architecture/connectors.md) and the
+[design](design/workspace-connectors.md).
+
+Integration accounts: [Azure DevOps, Microsoft 365, AWS and Azure](architecture/integration-accounts.md).
+
+Agent session log: [turn windows and trimmed payloads](architecture/agent-session-log.md).
+
+Support: [architecture](architecture/support.md), its
+[walkthrough](agent-guide/support.md) and the [design](design/support-management.md).
 
 Document sync: [DSS sync router](architecture/sync-router.md).
 
@@ -70,6 +85,8 @@ Agent screens: [watch and take over an agent teammate's desktop](design/agent-sc
 CAPTCHA vision lab: [Kimi vision smoke test on loopback challenge families](design/kimi-vision-captcha-lab.md) (lab only).
 
 CRM: [selective email contribution design](design/crm-selective-email-contribution.md).
+
+Telegram: [what was built from the proposal](design/telegram-external-chats.md).
 
 Routines: [redesign from the bug history](design/routines-redesign.md) (proposed).
 

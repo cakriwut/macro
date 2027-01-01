@@ -455,7 +455,9 @@ subtree and drops to uid 10001.
   restrict them with AppArmor (`kernel.apparmor_restrict_unprivileged_userns=1`),
   and the self-test then fails naming that sysctl. Allow them with
   `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` (persist it in
-  `/etc/sysctl.d/` if you want it after a reboot).
+  `/etc/sysctl.d/` if you want it after a reboot). A
+  [self-hosted stack](../guides/self-hosting.md#code-sandbox) keeps the
+  restriction and gives this container an AppArmor profile instead.
 - The harness never falls back to running a program itself: with the service
   down, runs fail with "code execution is unavailable". To run programs in the
   harness process instead (no sandbox; local only, refused in any other
@@ -553,9 +555,14 @@ A `--no-doppler` stack supplies deterministic stubs for required configuration. 
 | Google login / Gmail | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET_KEY` | The Gmail emulator answers in Google's place: Google sign-in and Gmail linking work with its seeded users, never a real account. Real keys (a `GOCSPX-` secret) switch the stack to Google. |
 | Pipedream | `PIPEDREAM_CLIENT_ID`, `PIPEDREAM_CLIENT_SECRET`, `PIPEDREAM_PROJECT_ID` | Placeholders satisfy the harness configuration loader; Pipedream integrations require real credentials. |
 | Microsoft login / Outlook | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT_ID` | The Outlook emulator answers in Microsoft's place: Microsoft sign-in, Outlook linking and Outlook calendar sync work with its seeded users, never a real account. A real client id switches the emulator off. |
+| Linked Telegram accounts | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | No stub: without the id, linking an account answers 503; without either, the Telegram session service stays healthy and runs none. Create an app at my.telegram.org; the process environment works too. Linking also needs the `enable-telegram-linked` flag, off by default. |
 | GitHub login | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_IDP_ID` | Login with GitHub is unavailable |
 | Stripe billing | `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID` | Checkout and subscription endpoints fail. Signup skips Stripe and leaves profile billing unset, so free-team creation works. Only the required legacy account field stores a local placeholder. |
 | CloudFront signed URLs | `DOCUMENT_STORAGE_SERVICE_CLOUDFRONT_DISTRIBUTION_URL`, `DOCUMENT_STORAGE_SERVICE_CLOUDFRONT_SIGNER_PUBLIC_KEY_ID`, `DOCUMENT_STORAGE_SERVICE_CLOUDFRONT_SIGNER_PRIVATE_KEY` | Document download URLs are unsigned (fine against local S3) |
+| Azure DevOps | `AZURE_DEVOPS_CLIENT_ID`, `AZURE_DEVOPS_TENANT_ID` | A placeholder client, so the integration is listed but sign-in fails. Use a real Entra application that allows public client flows ([Integration accounts](../architecture/integration-accounts.md)). |
+| Microsoft 365, AWS accounts, Azure accounts, connectors | See [Integration accounts](../architecture/integration-accounts.md#settings) and [Connectors](../architecture/connectors.md) | No stub: each is absent until its settings are in the `--env-file`. |
+| Jev decisions (TypeSafe) | `TYPESAFE_API_KEY` | No stub: unset turns every Jev-backed decision off. Memory saving fails closed (nothing is saved, the API answers 503). The **Auto** model always runs on its default model, sessions keep their first name, thread replies need a mention or an explicit reply to reach an agent, routine conditions are off, no skills or SDK docs are selected for a turn, and Universal Input needs its type picked by hand. `OVERRIDE_TYPESAFE_API_URL` points the agent harness at a stand-in. |
+| Auto-mode classifier (Cloudflare Clef) | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | The composer's Auto mode always starts a chat agent. Set both or neither: the harness does not start with only one. |
 
 The other stubbed keys (`REDIS_HOST`, `MACRO_DB_URL`, `INTERNAL_API_KEY`, `AUTHENTICATION_SERVICE_SECRET_KEY`, `ACCOUNT_LINK_STATE_SECRET`, `OPENSEARCH_USERNAME`, `OPENSEARCH_PASSWORD`) are internal plumbing with correct local values — you never need to override them.
 
@@ -1062,6 +1069,7 @@ just stack update             # same rebuild as `just run_local rebuild`, withou
 just stack update --frontend  # also rebuild the frontend bundle
 just stack update --services contacts_service  # rebuild and reload only these; status lists the rest if stale
 just stack update --binaries-dir <dir>  # remount a prebuilt set; volumes stay
+just stack update --frontend --frontend-dir <dir>  # serve a prebuilt frontend bundle
 just stack down               # remove containers, volumes, and state
 ```
 
@@ -1069,6 +1077,12 @@ Native Rust service containers use the Nix store library directories from the
 shell that builds or starts the stack. This lets binaries linked against shared
 libraries such as OpenSSL use the same libraries through the read-only store
 mount. A prebuilt Nix bundle uses its own recorded closure.
+
+`just x build-frontend --out <dir>` builds the bundle that `--frontend-dir`
+serves, replacing `<dir>`. `run_local --static-frontend`, `run_local rebuild
+--frontend` and `stack up` take `--frontend-dir` too, and `run_local rebuild`
+takes `--binaries-dir`. Building the services for another host needs a
+self-hosted build; see [Self-hosting](../guides/self-hosting.md#prebuilt-builds).
 
 The `run_local` start flags also apply to `stack up`. This includes `--instance`, `--no-doppler`, `--no-build`, and `--binaries-dir`. Every flow records the same state, so `stack update` works on a `run_local` instance. With no recorded stack it bootstraps through `stack up` only if the instance has no volumes; otherwise it refuses, unless you pass `--wipe-if-unrecorded`.
 

@@ -1078,7 +1078,7 @@ Settings → Integrations is one searchable list
 styled like the Drive and Tasks lists, spanning nearly the full settings page
 width. Rows are separated by faint dividers and have Name (icon, name,
 `native`, `mcp`, `api` or `mcp` and `api` badges, and a smaller, fainter second line on what it does in
-Macro or which accounts are connected), Provider, Status, and the row's actions. There is one row per integration; custom MCP
+Macro or which accounts are connected), Provider, Status, and the row's actions. There is one row per integration, except Azure, which has one per connection; custom MCP
 servers come first, then integrations in use (connected, off, or needing
 attention), then the rest, then the app catalog. The columns follow the list's
 width, so the name keeps room in a split: below a 640px list Provider and
@@ -1209,11 +1209,16 @@ native Notion, Linear, or Slack connections when selecting import tools.
 Provider and custom-server More menus contain Disable, Reconnect, and Disconnect;
 custom servers also offer Rename. Disabled grants show Enable. Unauthenticated
 custom servers show Connect and Remove. Disconnect/Remove require confirmation.
-Adding a custom MCP saves its name and URL; Connect on its row starts OAuth.
+**Add custom** takes a name, a URL and the authentication: **OAuth** (Connect on
+the new row starts it) or **API Key**, sent as a bearer token or in a header you
+name. **Additional request headers** adds up to 16 more, sent with every request
+to that server. Saved values are never shown, and no list shows which headers are
+set; to replace them, add the same URL again with the whole new list.
 In chat and agent sessions, the agent can add one for the user with the
 `ConnectMcpServer` tool: it must be a public `https` URL, the row appears here
 unauthenticated, and the user still clicks Connect to sign in. Re-adding a URL
-the user already has leaves that row and its sign-in unchanged.
+the user already has, without a key or headers, leaves that row and its sign-in
+unchanged.
 The Add MCP Server dialog uses the same 24px padding above its title as on its sides.
 Enabled custom servers are offered to the owner's agent sessions (Cursor, Claude,
 Codex, macrod, in-memory) alongside connected apps, through the same session
@@ -1586,6 +1591,171 @@ and verify an upstream outage leaves the current links intact and reports an err
 The Macro link survives a failed reconnect, but replacing the FusionAuth grant
 is not atomic. A crash or failed restoration may leave it missing; retry OAuth
 to recreate it after the provider recovers.
+
+### Azure DevOps, Microsoft Teams, Azure and AWS accounts
+
+These rows are in **Settings → Integrations**, and only where the server is set
+up for them. What each account is for, and how it is stored, is in
+[integration accounts](../architecture/integration-accounts.md). Only a person
+can connect or disconnect one; an agent's program is refused.
+
+**Azure DevOps** and **Microsoft Teams** hold one account each. **Connect** opens
+a dialog with a code. Copy it, press **Open Microsoft sign-in**, enter it there
+and leave the dialog open until it says the account is connected. Sign in with
+the Microsoft account that has your Macro email: another one is refused, and the
+dialog says which to use. Only enter a code you started yourself. **Start again**
+gets a new code after one expires or is declined. The row then reads
+**Connected** with the account's email and offers **Disconnect**, which asks
+first. When the sign-in has ended it offers **Reconnect**.
+
+The repository picker for a coding agent has the same Azure DevOps controls at
+the bottom of its list: **Connect Azure DevOps** or **Disconnect**.
+
+**Azure** is for cloud subscriptions, not Azure DevOps. It has a row for each
+connection, and one more with **Connect** to add another. Give the **Tenant ID**
+(required), a **Connection name** and a **Subscription ID** if you want, press
+**Connect**, then enter the code on Microsoft's page. A connection's row offers
+**Reconnect** and **Disconnect**. It reads **Sign-in pending** and offers
+**Confirm sign-in** when a sign-in is already waiting, for example one an agent
+started.
+
+**AWS** is one row for all connections. **Connect** adds the first; after that
+**Manage** lists them, with **Add AWS connection**. Choose a type:
+
+- **IAM Identity Center**: a name, the start URL of your AWS access portal and
+  its region. **Continue to sign-in** shows a code; check that AWS shows the same
+  one and allow access.
+- **Access key**: a name, the key id, its secret, a region and an optional role
+  ARN. AWS checks the key before it is saved. The secret is never shown again.
+
+A connection reads **Active**, **Sign-in expired** (press **Sign in again**) or
+**Key rejected** (press **Replace key**). When an agent or the `macro-aws` tool
+has already started a sign-in, press **Confirm sign-in** on the row instead.
+**Remove** deletes the stored session or key. While a sign-in is expired, the
+page checks for a waiting one every minute.
+
+### Connectors — `/app/settings/connectors`
+
+Under **Workspace**. It lists the person's connector instances, grouped by
+**connection type**: Azure DevOps, Microsoft 365, Azure, AWS, Gmail, GitHub,
+HTTP API and MCP server. All types are peers and each can have any number of
+instances, such as one per Azure account. A row shows the icon, name, purpose,
+the account (or address) it uses, a status (**Active**, **Disabled**,
+**Sign-in needed**, **Sign in again**, **Account unavailable**), a switch that
+turns it off without removing it, and **Edit**, **Remove** and, while it needs
+a sign-in, **Connect** or **Reconnect** (always there for **Sign in (OAuth
+2.0)**). The filter box matches name, purpose,
+account and type. The page exists only where the deployment sets
+`CONNECTORS_KMS_KEY_ID`; elsewhere neither the nav row nor the route shows.
+
+**Add connector** first asks for the **Connection type**. A type the server is
+not configured for reads **Not set up on this server**. Integrations no type
+covers (Outlook, IMAP, Slack, Linear, Notion, Granola and the app catalog) are
+listed and searchable as **Not supported as a connector yet**; connect those in
+Integrations. Then comes the type's form. Every type asks for a name (unique
+among your own) and a **Purpose**: agents search that text to find the right
+connector, so name the project, customer or environment.
+
+The other types than HTTP API and MCP server also ask for an **Account**:
+
+- An account connected in Integrations. One another connector uses is shown
+  with that connector's name and can't be picked; one whose sign-in ended
+  offers **Reconnect**. For Azure, AWS and Gmail, **Connect another account**
+  runs the same sign-in Integrations uses and picks the new account. Google's
+  consent leaves the page and returns to the form.
+- **Sign in with another account**, for Azure DevOps, Microsoft 365 and
+  GitHub: an account only this connector uses, so there can be several although
+  Integrations holds one. Azure DevOps and Microsoft 365 show a code after
+  **Save**, to enter on Microsoft's sign-in page; only enter a code you started
+  yourself. The dialog ends by naming the account it connected. Closing it
+  early leaves the row at **Sign-in needed** with **Connect**. GitHub takes a
+  personal access token, which is never shown again. Signing in again must use
+  the same account; for a different one, add another connector.
+
+Gmail connectors are read only. Removing a connector that uses an account from
+Integrations leaves that account connected there; removing one with its own
+sign-in deletes that sign-in and nothing else.
+
+**HTTP API** and **MCP server** ask for a base URL (`https` only, public
+addresses outside local development), authentication (none, bearer token, custom
+header, username and password, **Sign in (OAuth 2.0)**, **OAuth client
+credentials**), the secret, and optional **Extra headers** sent with each call.
+A saved secret or header value is never shown; on **Edit**, leave it empty to
+keep it. Changing the base URL asks for the secret and the header values again;
+changing the authentication kind, header name or username asks for the secret.
+Redirects are not followed, so enter the final address, for an MCP server
+including any trailing slash.
+
+The two OAuth choices ask for a **Provider** (GitHub, Google, Microsoft or
+Custom; only Microsoft or Custom for client credentials), the token URL, client
+ID, client secret, scopes and how the secret is sent. A provider fills in its
+usual addresses and scopes, which you can edit. Macro gets and refreshes the
+access tokens itself.
+
+- **Sign in (OAuth 2.0)** also needs the authorization URL. First register the
+  **Redirect URI** shown in the dialog with the provider's app. The client
+  secret is optional for apps that have none. After saving, press **Connect**
+  on the connector's row and sign in at the provider; you return to Connectors.
+  The row reads **Sign-in needed** until then and **Active** after. Press
+  **Reconnect** to sign in again, for example when an agent reports the sign-in
+  expired. Changing the addresses, client ID, client secret or scopes signs the
+  connector out.
+  The choice is hidden where the deployment cannot offer sign-in.
+- **OAuth client credentials** needs the client secret and no sign-in. With the
+  Microsoft provider, replace `TENANT_ID` in the token URL with your tenant ID.
+
+Changing the token URL, authorization URL or client ID of a connector that has
+a stored client secret asks for the secret again.
+
+Agents use `macro.connectors` in code mode, in the same three steps for every
+type: `search` finds an instance by its purpose, name and type, `tools` lists
+what that instance can do with each tool's arguments, and `execute` runs one
+(`stream` returns the answer to read as it arrives). `execute` takes a tool name
+exactly as `tools` gives it: `request` for every type but MCP server, whose
+tools are the server's own. The provider's answer comes back unchanged. A
+program may create an HTTP API or MCP server instance, but it starts
+**Disabled** and cannot be called until you turn it on here. First check that
+the address on its row is one you expect, and under **Edit** any token URL and
+extra headers. A program cannot turn on, change or remove a connector, nor add
+one that uses an account or sign one in, so it asks you to do that here. A session that sends nothing or an artifact page cannot reach
+connectors at all.
+
+**Agents ask before they change anything, and approval is per connector.** Reads
+go through: `GET` and `HEAD` requests without a body. Anything else asks,
+including every MCP server tool, every AWS `POST` or AWS call that names an
+operation, even one that only reads, and a `GET` whose query names an `action`
+or holds a GraphQL mutation. Some APIs make changes on `GET`, and those
+calls do not ask: for such an API, use a credential that is read only.
+
+The program stops at the call and a card above the composer names the
+connector, its type and account, the request, the host it goes to and, for AWS,
+the operation. **What will be sent** shows the content type, query, body or tool
+arguments, and is open when there are any; query keys saved in the connector's
+own address are listed without their values. The card says so when a request is
+too long to show in full. The person whose connector it is answers, in Macro;
+everyone else sees whom it waits for. A request the card can't show can only be
+refused; reload the page to get the current card.
+
+- **Allow once** covers that exact request, one time, within 10 minutes.
+- **Allow in this session** covers the same kind of request (the same method, or
+  the same MCP tool) on that connector for the rest of the session, including
+  its subagents. For AWS it also covers only the same service, operation,
+  account and role, in any region; an AWS call whose operation Macro can't
+  identify has no such button and asks each time. Another connector still asks,
+  even one of the same type.
+- **Don't allow** sends nothing, and the agent is told not to try another way.
+
+A card nobody answers within 4 minutes expires, and the call stays refused.
+
+The held call has not been sent when the card shows, but the program's other
+calls may have run; after approval the agent sends a program that makes only the
+approved calls. The conversation then shows what the person chose. If the turn
+ended first, that choice approved nothing and the call asks again.
+Changing a connector's address, sign-in, secret, headers or account ends its
+approvals, and answering a card that was already waiting then approves nothing;
+renaming it or turning it off and on does not. A routine's code steps, and MCP
+clients without an agent session, cannot ask, so those calls are refused. How it
+works is in [Connectors](../architecture/connectors.md).
 
 ### Devtools
 

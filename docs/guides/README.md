@@ -5,6 +5,7 @@ touches, in order, with the existing code to copy.
 
 | Adding | Guide or skill |
 | --- | --- |
+| A self-hosted deployment of Macro | [self-hosting.md](self-hosting.md) |
 | A deployable service, worker, or Pulumi stack | [new-service.md](new-service.md) |
 | A Firecracker host (GCP or Hetzner) | [firecracker-host-provisioning.md](firecracker-host-provisioning.md) |
 | A new entity type (document, channel, form, ...) | [add-entity.md](add-entity.md) |

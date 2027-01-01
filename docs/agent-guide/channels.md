@@ -1450,6 +1450,28 @@ client: the collapsed preview, reply count, reactions, text, and deleted row mus
 all catch up without a reload. Repeat with older pages loaded and after a mobile
 background/foreground cycle.
 
+## Tasks created from a message
+
+With `enable-task-source-property` on, a message that is the **Source** of a
+task shows a task chip under its text: the status icon and **Task** for one
+task and `1/3 tasks` (completed of all) for several. It looks at the newest 50; past
+that it reads `N+ tasks`, where N is how many of those the viewer can open. Only
+all tasks completed shows the completed icon; canceled ones show the canceled
+icon once none is open. The chip counts only tasks the viewer can open. Pressing it lists the tasks with
+their statuses, in a popover on desktop and a sheet on touch, and picking one
+opens it in a new split. Replies show their own tasks, not their thread's.
+
+The messages never wait for the chips. Rows on screen share one lookup of at
+most 50 messages, and a failed lookup leaves the messages as they are and is
+repeated within a minute and a half. A task created here, or a status changed
+anywhere, updates the chip; a Source changed in another window can take that
+long to show.
+
+To check: choose **Create task** on a message and create it; the chip appears
+under that message. Complete the task and the icon changes. Clear the task's
+Source, or move it to another message, and the chip goes with it. Tasks whose
+description only mentions the message, without a Source, show no chip.
+
 ## Message reaction notifications
 
 Message reaction notifications are enabled by default. The message author can

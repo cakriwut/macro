@@ -27,7 +27,7 @@ Web app ──REST──▶ DSS ──── MacroDB ◀──── whatsapp_se
   in-process. There is no service-to-service HTTP.
 
 Every payload is JSON `{"id": "<uuid>", "traceparent": "…"}`
-(`external_chat_changed`: `{"scope": "chats", "account_id"}` or
+(`external_chat_changed`: `{"scope": "chats", "provider", "account_id"}` or
 `{"scope": "chat", "chat_id"}`, plus `traceparent`), so the receiver's span
 joins the sender's trace.
 
@@ -36,10 +36,13 @@ joins the sender's trace.
 | `whatsapp_pairing_requested` | pairing | DSS → session | start, update or stop (cancelled) pairing |
 | `whatsapp_send_requested` | account | DSS → session | claim pending sends |
 | `whatsapp_roster_requested` | account | DSS → session | refresh the account's group list (at most every 30 s) |
+| `whatsapp_lookup_requested` | account | DSS → session | answer pending phone-number lookups |
+| `whatsapp_history_requested` | account | DSS → session | the owner started an import |
+| `whatsapp_picture_staged` | account | session → DSS | a profile picture is ready to store |
 | `whatsapp_account_changed` | account | DSS → session | consent or added chats changed; re-read |
 | `whatsapp_account_released` | account | session ↔ session | lease handed over |
 | `external_chat_effects` | message | session → DSS | a message notification revision is ready |
-| `whatsapp_media_ready` | blob | session → DSS | attachment bytes are ready to import |
+| `external_chat_media_ready` | blob | session → DSS | attachment bytes are ready to import |
 | `external_chat_changed` | scope | session/DSS → DSS | something a page shows changed; DSS pushes it |
 
 ## Ownership and fencing
@@ -49,6 +52,116 @@ takes an account. Every session-service write locks the account row at that
 epoch; a stale epoch fails with `Fenced` and the replica must stop the account.
 `generation` is separate: it counts explicit consent (pairing, disconnect,
 logout) and fences memberships and send intents.
+
+## When KMS refuses
+
+Each device's stored keys are sealed under a data key that KMS wraps. Only a
+ciphertext KMS rejects, or a stored value that does not open, makes the device
+unreadable (`is_unreadable_device` in
+`crates/comms/whatsapp/whatsapp_store_pg/src/error.rs`). The account is then
+`logged_out` and its owner links it again. Any other refusal, such as a missing
+permission or a disabled or wrong key, is treated like an outage: the device
+stays, the account is tried again, and it works once the key or permission is
+put right.
+
+## Support accounts
+
+An account belongs to one person or to one Support connection
+(`whatsapp_linked_account.support_connection_id`). `PgWhatsAppRepository`
+implements Support's `support_core::ports::TeamAccounts` over the same tables,
+signals and session service (`outbound/src/pg/team.rs`); callers check the
+workspace role first.
+
+- `identity_jid` is unique across both kinds. A number linked anywhere, now or
+  before, is refused and the account that has it is not disturbed.
+  Disconnecting does not free the number, unlike
+  [Telegram](telegram-linked-accounts.md#one-user-one-connected-account);
+  deleting the Support channel does.
+- The device's data key is bound to the connection
+  (`macro:support-connection-id`) where a person's is bound to their user id.
+  Neither context may ever change.
+- Only enrolled chats are observed. Enrolling again after leaving returns the
+  same chat. Import starts for one chat at a time.
+- Profile pictures are never tracked and attachments never downloaded.
+- `enqueue` records one `whatsapp_send` per `support_command_id`, under the
+  command's lock and only while it is `submitting`. `begin_dispatch` checks
+  again, in the transaction that records the dispatch, that the command is
+  still open (`submitting`, `queued` or `unknown`, with no disposition) and
+  unexpired, the approver may send and has been a member since before
+  approving, the connection is active at the approved generation, the chat is
+  enrolled and the workspace exists. A refusal is final: the send becomes
+  `failed` with a reason code and never returns to `pending`. Taking away a
+  member's send permission cancels their replies not dispatched yet, so giving
+  it back revives none.
+- Lock order: member, connection, conversation, command, then the account and
+  the chat. The workspace row is only read.
+- The session service sends Support replies only while the service-wide
+  `enable-support` flag is on (`outbound/support_flag.rs`; an unreadable flag
+  is off), asked before each claim and each dispatch. A reply held back stays
+  `pending` and expires 10 minutes after it was queued like any other. Intake
+  goes on while the flag is off: messages of enrolled chats are stored and
+  reach Support when it is on again, since WhatsApp does not deliver them
+  twice. Personal accounts do not depend on the flag.
+- A dispatched send without an outcome becomes `unknown` when the account is
+  disconnected or logged out, or after 5 minutes (DSS's sweep). It never
+  returns to `pending`; a later answer or echo still settles it. This holds for
+  personal sends too.
+
+- Deleting the channel ends the consent, cancels a live pairing and frees the
+  number (`release`), but the account row stays while `whatsapp_device_linked`:
+  the keys that can log the device out go with it. The device is stored before
+  a pairing is confirmed to the phone, so a scan at that moment is caught too.
+  Until the device is gone the account counts as needing a replica
+  (`whatsapp_unlink_due`): one takes it, connects, logs out and lets it go, and
+  the next rescan repeats a logout that failed.
+
+### Messages missed while unlinked
+
+WhatsApp does not deliver to a new device what was written while the old one
+was logged out. When a Support account is unlinked, each active chat records
+`external_chat.missed_since` (its last stored message) and `backfill_after`
+(the import state to return to), and becomes `waiting_for_message`. After
+pairing again, the phone's chat list makes the chat importable, or closes the
+gap at once when its newest message is already stored, or when it names no
+message and the chat was last active no later than `missed_since`. The
+connection shows the gap (`TeamAccount::chats_to_import`) until every chat is
+imported.
+
+`import_history` then reads back to `missed_since`, without the limits of an
+ordinary import, and answers `Conflict` when there is nothing to import. A page
+excludes the message it starts from, so the newest missed one
+(`missed_newest`) is requested by itself. WhatsApp stamps whole seconds: when
+the chat list does not tell which of several messages of the newest second is
+the last, each is requested (at most ten besides the first,
+`MessageAnchor::same_second`). If the phone leaves that unanswered three times,
+or it cannot be asked because a group message names no sender, the import ends
+as `partial`. A page that brings nothing older than the last one is a repeated
+answer and changes nothing; the request made since then stays open until it is
+answered or times out. Imported messages from
+`missed_since` on have `external_chat_message.missed`, and Support shows them
+as new. Events stored but not applied before the logout wait and apply once
+their chat is observed again. Personal accounts have none of this.
+
+A direct chat enrolled while WhatsApp named the customer only by LID keeps that
+address. Once the number is known, the chat list and history pages name both
+(`alternate_jid`), and what they say is stored under the enrolled one, also
+what the list said before under the other. If both addresses are enrolled, the
+two chats stay apart: everything new belongs to the number's chat, the LID's
+chat keeps what it has, and its imports end. The number's chat takes over the
+LID's gap from the earlier `missed_since`; an administrator then imports it
+again from the newest message. A page the LID's chat had asked for proves
+nothing about the number's gap and is not counted.
+
+### Senders known only by LID
+
+A Support chat stores them at once under the LID instead of quarantining them.
+When WhatsApp itself pairs the LID with a phone number (a message with both, or
+the group's roster), the two people become one: messages, reactions and votes
+move to the person with the number and keep their ids, and an edit or deletion
+filed under the other address is applied. Names and equal message ids never
+join people, and two people who each have a number stay apart. This holds in
+Support's direct chats too, where the customer writes under the chat's own
+address.
 
 ## Pairing
 
@@ -184,7 +297,10 @@ the phone has nothing older (`done`) or 500 messages / 90 days (`partial`). A
 request unanswered for 60 s puts the chat back to `waiting_for_phone`, and the
 prompt returns; it is never retried otherwise. WhatsApp's group info carries no
 message id, so a quiet chat of an account paired before the chat list existed
-has no other anchor. Imported messages are ingested as history (origin
+has no other anchor. A resend is found by the message's key, so it needs the
+author: history names none in a direct chat, where a message that is not the
+account's own is the other person's; a group message without one is not asked
+for, only the pages before it. Imported messages are ingested as history (origin
 `history`): no notifications, no unread, deduplicated with live messages by
 source id, and only into the owner's own chats, which replaces the
 adoption-time boundary for them. The cursor (`backfill_cursor`) is WhatsApp's
@@ -204,7 +320,8 @@ on `(chat, verified person, source id)` in `external_chat_message` (origin
 aliases: WhatsApp's from-me flag makes the sender the account's own identity,
 and the session service fills the other half of a sender's pair from the
 account's LID store (ingest also from the account's roster). Identities still
-ambiguous are quarantined and retried. Missing reaction/revision targets
+ambiguous are quarantined and retried (personal accounts; see
+[Senders known only by LID](#senders-known-only-by-lid)). Missing reaction/revision targets
 are deferred. Edits follow source revision order; deletes are permanent tombstones.
 Reactions and media live in `external_chat_reaction` and `external_chat_attachment`.
 A sender's WhatsApp name (`external_chat_person.display_name`) comes from the
@@ -270,7 +387,7 @@ Inbound attachments are reserved per ordinal at ingest, with the download
 locator sealed by the session service under the observing account's key. That
 account's replica claims the download (`claim_media_imports`), checks the
 SHA-256 and hands over the bytes (`complete_media_import`), which wait in
-`external_chat_media_blob` until DSS (signal `whatsapp_media_ready`) stores
+`external_chat_media_blob` until DSS (signal `external_chat_media_ready`) stores
 them as a static file ([External chats](external-chats.md#attachments)).
 Ready bytes are never rewritten. Failures retry with backoff and then expose
 an `unavailable` attachment state; message bodies remain plain WhatsApp text.

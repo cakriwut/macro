@@ -5,10 +5,10 @@ share one OAuth broker; they differ in how the SDK is exposed.
 
 ```
                         ┌──────────── mcp_auth_proxy (in agent_harness_service, McpPublicUrl) ───────────┐
-MCP client ──OAuth────▶ │ /register /authorize /token   resource=…/mcp → which server the token is for   │
-                        └──────┬──────────────────────────────────────────────┬──────────────────────────┘
-                   FusionAuth token                                   Macro API token (kid=macro,
-                               │                                        bot + agent_via=<client name>)
+MCP client ──OAuth────▶ │ /register /authorize /token                                                    │
+                        └─────────────────────────────────────┬──────────────────────────────────────────┘
+                              Macro API token (kid=macro, bot + agent_via=<client name>)
+                               ┌──────────────────────────────┴───────────────┐
                                ▼                                              ▼
         McpPublicUrl/mcp: public MCP                     McpChatgptServiceUrl/mcp: services/mcp_chatgpt_service
         code mode: ExecuteCode,                          SDK-generated tools (packages/sdk-mcp):
@@ -17,13 +17,25 @@ MCP client ──OAuth────▶ │ /register /authorize /token   resource
                                └────────────── Macro service APIs ◀───────────┘
 ```
 
+## The token a client gets
+
+The broker never hands out the FusionAuth access token, which Macro's APIs take
+for the person's own session. `/token` mints a Macro API token signed for the
+Macro bot with `agent_via` set to the client's registered name, so every API
+treats its holder as a program. It lasts as long as the FusionAuth token it came
+from, 15 minutes at most, and a refresh mints another. Both servers get the same
+kind of token; the `resource` a client sends is accepted and ignored
+(`services/mcp_auth_proxy_service/src/domain/service.rs`).
+
+A client outside a managed agent session has nobody to ask, so its
+[connector](connectors.md#approvals) calls are limited to reads on both servers.
+
 ## Public MCP (harness)
 
 `services/agent_harness_service/src/public_mcp*`. Code mode: programs run the
 SDK in Deno. The harness looks up the access token's OAuth client and labels
 writes "via <client>". Its protected-resource metadata advertises
-`McpPublicUrl/mcp`; a token request without a `resource`, or with any value
-other than the ChatGPT server's, gets the FusionAuth token as before.
+`McpPublicUrl/mcp`.
 
 It also serves the MCP Events extension (`io.modelcontextprotocol/events`):
 an agent subscribes to the events Macro webhooks deliver, by event name or in
@@ -44,11 +56,10 @@ server exposes the SDK as generated tools instead of code mode:
   SDK entity and hint class, or one tool per operation (`TOOL_GROUPING`). The
   same reader writes the SDK kind table agent permissions are keyed on
   (`packages/sdk-mcp/AGENTS.md`).
-- The Worker is a resource server only. Its metadata names the broker; the
-  broker answers `resource=<McpChatgptServiceUrl>/mcp` with a Macro API token
-  minted for the Macro bot with `agent_via` set to the client's name, so
-  Macro's APIs attribute writes without the harness in the path. The Worker
-  passes the bearer unchanged to `new Macro({ token })`.
+- The Worker is a resource server only. Its metadata names the broker. The
+  client's token carries its own attribution, so Macro's APIs attribute writes
+  without the harness in the path. The Worker passes the bearer unchanged to
+  `new Macro({ token })`.
 - Results are the SDK method's JSON-safe return value plus the entity's web
   URL; SDK errors become `invalid`, `not_found`, `forbidden`, `conflict` or
   `rate_limited` tool errors.

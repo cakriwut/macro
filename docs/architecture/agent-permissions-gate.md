@@ -108,6 +108,56 @@ is refused and nothing runs. After the
 analyzer, the program is type-checked (`check_program`, with its module)
 before anyone is asked or a credential is minted.
 
+## Connector calls
+
+Calls to a person's connector instances are approved apart from the policy,
+whatever `enable-agent-permissions` reads. Document storage refuses a
+program's call that no grant covers (409 `approval_required`) and records it
+under the run's correlation id (`connector_instances_core::approvals`). What
+needs a grant, and what voids one, is in
+[Connectors](connectors.md#approvals).
+
+After a session's program ends, whatever its outcome, code mode asks about
+each recorded call inside the same `ExecuteCode`, one card at a time
+(`agent_code_mode_core::ConnectorApprovals`; the harness's
+`EgressConnectorApprovals` under slug `macro-connector`, `HOLD_LIMIT`, 4
+minutes, each, at most five). This covers TypeScript turns, ungated `sdk` programs,
+permissions turns and public MCP runs attributed to a session.
+
+- The approver is the account the run acted as, whose instance it is, not
+  necessarily the session's owner. Only they answer, from their own session
+  (`NeedsPerson`); anyone with edit access cancels.
+- Approving sends `previewVersion: 1`, which says the client showed the call.
+  Without it (a tab opened before connector holds existed) the answer is 409
+  `preview_outdated` and the call still waits. Deny and cancel need none.
+- An approval writes a grant for that one instance: once, or for the
+  conversation. It leaves no standing approval, and another instance of the
+  same type asks again. If the instance's `binding_revision` moved while the
+  card waited, the approval grants nothing and the receipt says so.
+- The approvals of a run are written together after its last card, so a
+  one-time grant's ten minutes start when the agent can use it. The turn and
+  the caller are checked once, right before: if either ended, on any card,
+  none is written and every call is forgotten.
+- An approved call has not been sent. The receipt keeps the program's own
+  result or error and adds `approvalNote`, for a session's own run also kept on
+  the execution record for a retry: which calls were approved or not, to make
+  only the approved ones, not to repeat other work, and to read the current
+  state before redoing a write whose outcome is unknown. With no refused call the field is
+  absent from both and they are as before.
+- A session's own run gives back its admission slot before it asks. If its
+  outcome can't be recorded, it returns that error and forgets its calls.
+- A public MCP call belongs to the turn egress checked its `turn_id` against,
+  sent on as `_meta["macro.dev/validated-turn"]` (`VALIDATED_TURN_META`).
+  Egress removes a client's own value, and the harness reads it only under a
+  managed bearer. That turn sets the call's kind and is the only one it is
+  asked about in: a call that named no turn, or whose turn is over, asks
+  nobody and its calls are forgotten.
+- A call whose action names no operation (`once_only`) is approved once,
+  whichever way the person allows it.
+- In-process turns count a code run as waiting on a person, for 57 minutes at
+  most (`CODE_WAIT_LIMIT`), so the turn's idle limit doesn't stop one that waits
+  on cards.
+
 ## What the gate doesn't cover
 
 The policy governs SDK methods called from `ExecuteCode` programs. Native

@@ -266,6 +266,15 @@ paste an image and select one from Photos: plugins without a native checksum
 must hash the staged image bytes, retain the real attachment size, and upload
 successfully rather than hashing the empty JavaScript placeholder.
 
+## Installing the web app
+
+On a self-hosted stack the web app can be installed from the browser's own menu
+(**Install app** or **Add to Home Screen**; the wording is the browser's). It opens
+at `/app/` in a window without browser controls, and needs the network as a tab
+does. It is the same app, not the native one: native-only behavior in this guide
+does not apply. What the browser needs for it is in
+[Self-hosting](../guides/self-hosting.md#installable-web-app).
+
 ## Direct URLs (all under the frontend origin)
 
 | Route | Surface |
@@ -273,8 +282,8 @@ successfully rather than hashing the empty JavaScript placeholder.
 | `/app` | Redirects to the default page (the first visible app in the sidebar, Home unless the person reordered or hid apps); on touch, an authenticated visit goes to `/app/notifications` |
 | `/app/welcome` | Login page (when unauthenticated) |
 | `/app/invite?token=<token>` | GTM invite welcome page ("Welcome, <first name>", Continue → signup). Links come from the staff portal, last 48h, and grant the first month of Premium free once the account is created |
-| `/app/internal/invite-links` | Macro staff only (`@macro.com`): create GTM invite links and track opens, signups, and subscriptions |
-| `/app/internal/status` | Macro staff only (`@macro.com`): set the system status (Operational, Degraded, Major outage + message), see its history and the `POST /auth/system-status` API. A non-operational status shows a banner across the top of the app for every user; open apps update over the connection gateway. Its close button hides that alert on this device, across reloads, remembered by the alert's id in localStorage; a new alert shows again and clears the stored id |
+| `/app/internal/invite-links` | Staff only (`@macro.com`, or the [staff list](../guides/self-hosting.md#staff-and-support) of a self-hosted stack): create GTM invite links and track opens, signups, and subscriptions |
+| `/app/internal/status` | Staff only, as above: set the system status (Operational, Degraded, Major outage + message), see its history and the `POST /auth/system-status` API. A non-operational status shows a banner across the top of the app for every user; open apps update over the connection gateway. Its close button hides that alert on this device, across reloads, remembered by the alert's id in localStorage; a new alert shows again and clears the stored id |
 | `/app/home` | Home (notifications + recent activity); the default page on desktop while it is the first visible app in the sidebar |
 | `/app/home/<block-type>/<uuid>` | Home with an item opened inline; `<block-type>` may be an alias such as `task`; a targeted channel message uses `sN.channels.messageId` (and optionally `sN.channels.threadId`) and a document comment `sN.drive.commentId`; a calendar row renders the Calendar view inline at `/app/home/calendar/<month-or-week-or-day>` with the event, occurrence, and locator range in `sN.calendar.*` |
 | `/app/mail` | Email client |
@@ -313,7 +322,12 @@ successfully rather than hashing the empty JavaScript placeholder.
 | `/app/calendar/<month-or-week-or-day>` | Calendar; the focused event, its occurrence, and the locator range use `sN.calendar.*` |
 | `/app/calendar` | Redirects to `/app/calendar/<month-or-week-or-day>` at the remembered period (Day on phones and Week on desktop by default), keeping an `eventId` |
 | `/app/scheduling` | Scheduling workspace: booking links, availability, bookings, insights, and booking page |
-| `/app/external` | External: link a personal WhatsApp account and adopt independently shared WhatsApp groups (requires the `enable-whatsapp-linked` flag; see [External](external.md)) |
+| `/app/external` | External: link a personal WhatsApp or Telegram account and add its chats (requires the `enable-whatsapp-linked` or `enable-telegram-linked` flag; see [External](external.md)) |
+| `/app/external/account/:provider` | One provider's account page, `whatsapp` or `telegram`; opening it starts nothing |
+| `/app/external/chat/<uuid>` | An external chat of any provider in External's main pane |
+| `/app/support` | Support: a team's customer tickets (requires the `enable-support` flag; see [Support](support.md)) |
+| `/app/support/ticket/<uuid>` | One ticket; a targeted message uses `sN.support-ticket.message` |
+| `/app/support/settings` | A Support workspace's members, channels and recovery, for its administrators |
 | `/app/<document-type>/<uuid>` | Legacy document URL (including `md`, `pdf`, `canvas`, `spreadsheet`, and the other Drive document types); redirects to `/app/drive/<document-type>/<uuid>` |
 | `/app/database/<uuid>` | A database with table and board views (requires the Databases flag). Links and opens outside Drive stay at this URL; opened from Drive, it shows inline at `/app/drive/database/<uuid>`. `?tableId=…&viewId=…` opens that table and view; `&rowId=…` also shows that row |
 | `/app/documents`, `/app/files` | Legacy Files views; redirect to `/app/drive` |
@@ -707,7 +721,11 @@ Notifications (bell, `g i`) follows Home in the default order and is shown on
 the rail by default; Home answers `g h`. Its unread dot follows Home's unread dot.
 
 External (plug icon, `g x`) appears on the rail only with the
-`enable-whatsapp-linked` flag; it starts shown and can be hidden like other apps.
+`enable-whatsapp-linked` or `enable-telegram-linked` flag; it starts shown and can be hidden like other apps.
+
+Support (question-mark icon, `g u`) appears after Customers with the
+`enable-support` flag, for members of a Support workspace and for team
+administrators, who create the first one. It can be hidden like other apps.
 
 - Top: buttons `Create` and `Search`. Clicking `Search` (or `/`) opens and
   focuses global search with an empty query and no rows, or brings forward a
@@ -728,7 +746,8 @@ External (plug icon, `g x`) appears on the rail only with the
 
 Above Settings, the question-mark **Help** button opens a menu: **Message
 support** opens your support channel (hidden when you have none), **Book a call**
-opens the booking page, and **Email** starts an email to support.
+opens the booking page (absent on a self-hosted stack), and **Email** starts an
+email to support.
 
 The rail highlights the workspace shown by the **active split**, not every app
 named in the multi-split URL. Nested details keep their owning workspace selected
@@ -1264,13 +1283,14 @@ search mode, and shortcuts; Left/Right also navigates its cards outside search.
 The inline `/app/debug/create-menu-demo` keeps all three layouts for comparison
 without creating data. Mobile continues to use its create sheet.
 
-On mobile, the bottom dock defaults to Notifications, Calendar, Email, Channels,
-Agents, Files, Tasks, Calls, Customers, Reviews, Scheduling,
-and External. Feature-gated views
+On mobile, the bottom dock's default order is Notifications, Calendar, Email,
+Channels, Agents, Files, Passwords, Tasks, Calls, Customers, Support, Reviews,
+Scheduling, and External. Calls, Reviews and Scheduling start in More, as on the
+sidebar rail. Feature-gated views
 appear only when enabled. The navigation island measures its width and fits as
-many fixed-size app buttons as possible, reserving room for More. Search stays
+many of the chosen apps' fixed-size buttons as possible, reserving room for More. Search stays
 in its own island at the right edge and opens the persistent Search… input and
-entity category pills (see [Search](search.md)). Once every view fits, the
+entity category pills (see [Search](search.md)). Once every chosen app fits, the
 navigation island stops growing.
 
 The current view's button is full ink while the rest of the island dims; views
@@ -1288,8 +1308,14 @@ Resizing or reordering moves the indicator with its destination. See
 [Notifications](notifications.md#notifications-view--appnotifications) for the
 source of the dots and the opt-in for unread numbers.
 
-Open **More views → Customize dock** to change the order. Drag a row's handle immediately,
-without holding first, and move it across the **In dock** / **In More** boundary. The counts use the
+Open **More views → Customize dock** to choose which apps show in the dock and to
+change their order. An unchecked app stays in More, however wide the dock is. A
+checked app that does not fit is listed under **In More** too, until there is room.
+Until the person checks or unchecks an app, the dock hides what the sidebar rail
+hides on this device (`macro:sidebar:prefs`); later changes to the rail do not
+change a dock someone has chosen. Drag a row's handle immediately,
+without holding first. Dragging an app in among the unchecked ones unchecks it,
+and dragging it back among the checked ones checks it. The counts use the
 same live measurement as the dock and update on resize or rotation. Swiping
 elsewhere on a row scrolls normally; dragging a handle scrolls at the list's
 edges. Neighboring rows slide into their new positions during a drag, with
