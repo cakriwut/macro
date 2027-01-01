@@ -2,6 +2,10 @@
 
 Use this sequence for a change that crosses more than a local implementation
 detail. For small changes, keep the same checks proportionate to risk.
+Use the [cross-functional feature guide](guides/cross-functional-features.md)
+to enumerate affected surfaces and
+[feature boundaries](architecture/feature-boundaries.md) when applying
+ports-and-adapters.
 
 ## 1. Understand and plan
 
@@ -36,6 +40,8 @@ detail. For small changes, keep the same checks proportionate to risk.
   compatibility, performance, and accidental scope.
 - Report evidence for each check; clearly distinguish pass, fail, skipped, and
   blocked.
+- Choose layer and integration coverage using the
+  [architecture validation matrix](development/architecture-validation.md).
 
 ## 4. Review and hand off
 

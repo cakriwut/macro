@@ -54,6 +54,9 @@ specific to this starter's origin, not to an adopting project's history.
 | `.agents/skills/README.md` | When and how to add reusable task workflows |
 | `docs/README.md` | Documentation taxonomy and ownership |
 | `docs/feature-workflow.md` | Feature planning, implementation, and verification |
+| `docs/architecture/feature-boundaries.md` | Ports, adapters, cross-feature ownership, and incremental migration |
+| `docs/guides/cross-functional-features.md` | Feature surface inventory, integration, and rollout |
+| `docs/development/architecture-validation.md` | Risk-based test and enforcement evidence |
 | `docs/release-workflow.md` | Review, merge, release, and operational safety |
 | `.github/PULL_REQUEST_TEMPLATE.md` | Reviewable change description |
 | `postmortems/README.md`, `postmortems/TEMPLATE.md` | Learning from fixes without turning history into policy |
@@ -62,3 +65,14 @@ These files are technology-neutral examples, not mandatory directory
 scaffolding. Choose architecture and checks that fit the project; remove
 inapplicable app, infra, database, or release details rather than inventing
 them.
+
+## Source guide provenance
+
+The portable guides synthesize `docs/architecture/frontend-features.md`,
+`docs/architecture/email-backend.md`, `docs/guides/add-entity.md`,
+`docs/guides/add-http-endpoint.md`, `docs/guides/add-graphql-field.md`,
+`docs/guides/add-kafka-event.md`, `docs/guides/new-service.md`,
+`docs/development/database.md`, and `docs/development/ci.md`, plus the source
+repository's hexagonal-architecture skill. These are source-repository paths,
+not links required by an adopting project. Treat legacy examples and proposed
+architecture in those sources as such, not as universally enforced behavior.
