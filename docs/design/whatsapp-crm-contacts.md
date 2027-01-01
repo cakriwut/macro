@@ -1,11 +1,15 @@
-# WhatsApp contacts in CRM
+# External message contacts in CRM
 
 Status: proposed; not implemented. This covers contact details, not sharing
-WhatsApp messages or importing a whole address book.
+messages or importing a whole address book. The requirement applies to every
+external message channel, including future providers such as Telegram.
+WhatsApp is the only external-chat provider today; Telegram support and its
+contact capabilities are not implemented here.
 
 ## What happens today
 
-Adding a WhatsApp chat does **not** create or update a CRM contact. The
+Adding an external chat does **not** create or update a CRM contact. The
+WhatsApp
 [adoption path](../../crates/comms/whatsapp/whatsapp_linked/outbound/src/pg/adoptions.rs)
 creates an external chat, its owner grant and account membership, and tracks
 the chat picture. It has no CRM write. The chat is owned by the person who
@@ -20,19 +24,21 @@ address-book details to a team.
 | Avatar | The owner's account tracks the added chat's picture and, separately, new non-Macro senders' pictures. Fetching is asynchronous and budgeted; privacy settings, absence, delays or errors may leave it unavailable. A group picture is not a person's picture. See [WhatsApp linked devices](../architecture/whatsapp-linked-devices.md#groups-and-adding-chats). | Not copied. CRM's contact header currently looks up a Macro profile picture by email, not a WhatsApp avatar ([adapter](../../apps/web/src/features/crm/crm-adapter.ts), [header](../../apps/web/src/features/crm/views/contact-header.tsx)). |
 
 The chat's owner-specific names and pictures are not necessarily what another
-WhatsApp account sees. A phone number, name or picture cannot be promised for
-every person. Neither adding a group nor seeing a sender implies that every
-participant has a tracked picture or should become a contact.
+provider account sees. Each provider may expose different fields and identity
+evidence; a phone number, name or picture cannot be promised for every person.
+Neither adding a group nor seeing a sender implies that every participant has
+a tracked picture or should become a contact.
 
 ## Recommendation
 
 Offer the chat owner an explicit **Add to CRM** action for the other person in
-an added direct chat. Keep ordinary chat adoption unchanged. Before committing,
-show the currently available name, validated phone and avatar, identify their
-WhatsApp origin and let the owner select the fields, destination team, and
-permitted contact visibility. Explain that team-visible fields become visible
-to authorized team members. For creation, offer private by default only when
-the CRM private-record gate and `private_at_creation` allow it; otherwise
+an added direct chat, regardless of provider. Keep ordinary chat adoption
+unchanged. Before committing, show the currently available name, validated
+phone and avatar, identify their provider origin and let the owner select the
+fields, destination team, and permitted contact visibility. Explain that
+team-visible fields become visible to authorized team members. For creation,
+offer private by default only when the CRM private-record gate and
+`private_at_creation` allow it; otherwise
 require an explicit team-visible choice rather than silently widening access.
 For an existing record, show its effective visibility and require confirmation
 of that scope; never change its visibility as a side effect. Existing private
@@ -42,35 +48,37 @@ team or CRM access can still add and use the chat, but cannot export it to CRM.
 The user chooses to create a contact or attach the details to a contact they
 can access. Never silently match or merge by name or number: shared, reused,
 changed, or absent numbers do not prove CRM identity. If the person is already
-linked for this owner, account, chat and team, open that link instead of
-creating another; if it is inaccessible, do not reveal its identity. Require
-an explicit choice for a new link rather than exposing hidden or private
-contacts. Resolve retired contact IDs through `crm_contact_aliases` and recheck
-the resulting record's visibility.
+linked for this owner, provider, account, chat, person and team, open that link
+instead of creating another; if it is inaccessible, do not reveal its identity.
+Require an explicit choice for a new link rather than exposing hidden or
+private contacts. Resolve retired contact IDs through `crm_contact_aliases`
+and recheck the resulting record's visibility.
 
 No automatic group participant import in this version; a future per-person
 action needs its own consent and identity design.
 
 ### Fields and ownership
 
-- Copy a real saved/contact or WhatsApp name when selected, not a formatted
+- Copy a real saved/contact or provider name when selected, not a formatted
   phone fallback or the generic chat fallback. Preserve existing CRM names by
   default; replacing one requires the user to select that exact replacement.
   Carry name origin in the provider projection; if the stored chat-list name
   cannot be distinguished from a fallback, leave it unavailable rather than
   guessing from the text.
-- Take a number only from the direct chat's phone JID or a verified phone/LID
-  alias for its person in the owner's added chat. An alias is chat-scoped and
-  its evidence account can be null, so do not treat that column as an
-  account-ownership proof. Normalize and validate through CRM's
-  existing phone rules, limits and rollout gate. If only a LID is known, or
-  validation fails, leave the number absent and say why; never derive digits
-  from a LID or initiate a bulk WhatsApp lookup. Add a WhatsApp provenance to
-  the CRM phone model and database constraint, with compatible reader rollout
-  before any new writer. Existing manual/CSV values and sources remain intact.
+- Take a number only when the provider supplies reliable evidence that it
+  belongs to the direct-chat person in the owner's account. For WhatsApp this
+  means the phone JID or a verified phone/LID alias. An alias is chat-scoped
+  and its evidence account can be null, so do not treat that column as an
+  account-ownership proof. Normalize and validate through CRM's existing phone
+  rules, limits and rollout gate. If a number is unavailable or validation
+  fails, leave it absent and say why; never derive digits from a LID, username
+  or other opaque provider ID or initiate a bulk provider lookup. Extend CRM
+  phone provenance and its database constraint for each supported provider,
+  with compatible reader rollout before any new writer. Existing manual/CSV
+  values and sources remain intact.
 - A selected avatar requires a CRM-owned image with a lifecycle independent of
-  the chat's tracked file. Staged picture bytes are cleared after storage, so
-  an authorized image service must read the already-stored static file and
+  the chat's tracked file. For WhatsApp, staged picture bytes are cleared after
+  storage, so an authorized image service must read the stored static file and
   copy validated bytes to CRM-owned storage. It must authorize the source
   chat and the destination, never expose the source file ID as the CRM image,
   and treat a source deleted or replaced during the copy as unavailable or
@@ -81,12 +89,13 @@ action needs its own consent and identity design.
   rather than assuming the
   existing email-profile lookup supports it. If the image is pending or
   unavailable, create the contact without it and offer a later explicit update.
-- Store provenance and the source account/chat/person link separately from
-  editable CRM values. Explicit field selection is a snapshot, not permission
-  for silent ongoing changes. A later **Update from WhatsApp** previews current
-  CRM values and requires a fresh explicit selection and confirmation. Never
-  overwrite a manual edit or restore a removed value automatically. Keep CRM's
-  full-replacement phone editor semantics: removing a WhatsApp-sourced number
+- Store provenance and the source provider/account/chat/person link separately
+  from editable CRM values. Explicit field selection is a snapshot, not
+  permission for silent ongoing changes. A later **Update from [provider]**
+  previews current CRM values and requires a fresh explicit selection and
+  confirmation. Never overwrite a manual edit or restore a removed value
+  automatically. Keep CRM's
+  full-replacement phone editor semantics: removing a provider-sourced number
   removes it, while retained numbers keep their source. A later preview may
   offer it again only as an unselected addition. Compare a contact revision or
   equivalent current field values at commit; if an edit raced the preview,
@@ -94,28 +103,39 @@ action needs its own consent and identity design.
 
 ### Boundaries, failure and lifecycle
 
-Implement a narrow provider-owned, owner-authorized projection of the selected
-direct-chat person; the CRM domain owns validation, contact writes, visibility,
-and provenance. A direct chat can be added before the other person has sent a
-message and acquired an `external_chat_person` row: the projection must also
-work from the chat's remote JID without inventing a verified alias. Compose
-them at an authorized application boundary rather than letting WhatsApp
-persistence write CRM tables directly. Recheck account
+Implement a provider-neutral import contract backed by a narrow provider-owned,
+owner-authorized projection of the selected direct-chat person; the CRM domain
+owns validation, contact writes, visibility, and provenance. Namespace source
+identity by provider and account as well as chat and person; never equate
+identifiers across providers or accounts, even if their text matches. Each
+provider must specify its identity evidence, field availability, authorization
+and disconnect/revocation behavior before enabling imports; unsupported or
+unverifiable fields remain unavailable. For WhatsApp, a direct chat can be
+added before the other person has sent a message and acquired an
+`external_chat_person` row: the projection must also work from the chat's
+remote JID without inventing a verified alias. Other providers need an equally
+reliable identity without assuming a JID or a person row exists. Compose the
+projection and CRM domain at an authorized application boundary rather than
+letting provider persistence write CRM tables directly. Recheck account
 ownership, connected/adopted chat, current team membership, CRM access,
 target contact and parent-company visibility at commit, not just at preview.
 Fence on the account's captured authorization generation and connected state,
-as adoption does, in the transaction that commits the receipt and CRM write.
+or an equivalent provider-specific revocation mechanism, in the transaction
+that commits the receipt and CRM write.
 Do not grant chat access from CRM or CRM access from chat sharing. The target
 team is captured on confirmation and rechecked, never inferred anew for a
 queued retry.
 
 Use an idempotency key and a durable receipt for the confirmed operation,
-scoped to the actor, source and destination; concurrent retries must not create
-duplicates or apply a later selection accidentally. A failed CRM write must
-not undo chat adoption. Stage any image safely and compensate or queue cleanup
-on failure; a committed contact must not point to a missing staged image. If
-the picture is not ready, report that field as unavailable, not as imported.
-No provider calls or long image transfers inside the CRM write transaction.
+scoped to the actor, source and destination. Record and compare the canonical
+confirmed payload, including selected fields, visibility, team, target and
+contact revision; reject reuse of a key with a different payload as a conflict.
+Concurrent retries must not create duplicates or apply a later selection
+accidentally. A failed CRM write must not undo chat adoption. Stage any image
+safely and compensate or queue cleanup on failure; a committed contact must
+not point to a missing staged image. If the picture is not ready, report that
+field as unavailable, not as imported. No provider calls or long image
+transfers inside the CRM write transaction.
 
 Unlinking or detaching the chat stops future updates and removes the source
 link, but retains previously confirmed CRM fields and their independent image;
@@ -146,4 +166,7 @@ cases remain usable without fabricated data; two concurrent confirmations and
 retries converge; existing contacts and manual edits are preserved; image
 replacement, detach, deletion, merge and revoked access cannot leak or
 resurrect data. Shared-chat viewers cannot export the owner's address book.
-No group-wide or background contact creation occurs.
+The same contract applies to each provider, including a future Telegram
+integration: absent or opaque identifiers are not phone numbers, identical IDs
+in different providers or accounts never collide, and revocation prevents
+stale imports. No group-wide or background contact creation occurs.
