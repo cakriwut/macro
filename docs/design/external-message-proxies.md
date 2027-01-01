@@ -96,6 +96,10 @@ usable on mobile as well as desktop; linking restrictions remain unchanged.
 
 To find the *exit* IP, send an IP-discovery request through the registered
 proxy or relay, not from DSS's ordinary network and not to the proxy hostname.
+For managed relays, explicitly allowlist one fixed IP-discovery destination and
+port as a diagnostic exception to the provider-only tunnel policy below.
+Keep tunnel authentication and connection-time address validation in force;
+callers must not be able to supply arbitrary discovery destinations.
 Enforce a short timeout and bounded response, and do not forward user tokens or
 other headers. An optional IP intelligence lookup then uses that observed IP.
 For example, [IPinfo's Max API](https://ipinfo.io/developers/max-api)
