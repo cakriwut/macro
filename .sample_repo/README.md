@@ -12,8 +12,10 @@ make changes.
 
 ## What this captures
 
-The history shows governance growing in response to real work rather than
-starting as a large policy document:
+The table below is a source-repository-specific example of how governance
+evolved here. When adopting this starter, remove it or replace it with verified
+milestones from the new repository; do not present these commits as the new
+project's history.
 
 | Milestone | What changed | Reusable lesson |
 | --- | --- | --- |
@@ -39,8 +41,9 @@ configuration, observability, testing, docs, review, and release.
    deployment boundaries, release path, and security/privacy requirements.
 3. Keep `AGENTS.md` as the short entry point and `CODING.md` as the universal
    coding baseline. Add only the path rules and skills that the project needs.
-4. Wire the listed checks into CI. A rule that matters should fail a check,
-   test, type checker, or review gate where practical.
+4. Define the project's audit/review workflow and exact validation commands,
+   then wire the applicable checks into CI. A rule that matters should fail a
+   check, test, type checker, or review gate where practical.
 5. Review the guide when architecture or workflows change. Update the narrowest
    canonical source and remove stale or duplicated instructions.
 

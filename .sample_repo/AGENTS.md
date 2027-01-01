@@ -70,7 +70,7 @@
 ## Before handoff or release
 
 - Run the repository's audit/review workflow and resolve findings that affect
-  the change.
+  the change. Define and configure this workflow before adopting the starter.
 - Ensure CI passed on the exact revision being handed off. Do not describe a
   skipped, unavailable, or stale check as passing.
 - Confirm generated artifacts, migrations, release notes, and docs are
