@@ -69,7 +69,8 @@ Agent screens: [watch and take over an agent teammate's desktop](design/agent-sc
 
 CAPTCHA vision lab: [Kimi vision smoke test on loopback challenge families](design/kimi-vision-captcha-lab.md) (lab only).
 
-CRM: [selective email contribution design](design/crm-selective-email-contribution.md).
+CRM: [selective email contribution design](design/crm-selective-email-contribution.md)
+and [WhatsApp contact proposal](design/whatsapp-crm-contacts.md).
 
 Routines: [redesign from the bug history](design/routines-redesign.md) (proposed).
 
