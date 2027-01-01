@@ -19,6 +19,8 @@ External chats: [architecture](architecture/external-chats.md), its providers
 ([WhatsApp linked devices](architecture/whatsapp-linked-devices.md) and
 [Telegram linked accounts](architecture/telegram-linked-accounts.md)) and the
 [External view walkthrough](agent-guide/external.md).
+[Per-connection proxies and managed relays](design/external-message-proxies.md)
+are proposed.
 
 Connectors: [architecture](architecture/connectors.md) and the
 [design](design/workspace-connectors.md).
