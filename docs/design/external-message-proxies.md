@@ -12,10 +12,8 @@ from the architecture documentation.
 Give each WhatsApp or Telegram connection an optional, dedicated egress
 configuration. With no proxy selected, behavior stays as it is today. A
 selected proxy carries the connection's provider traffic during linking and
-afterwards. A user can register a proxy, inspect and edit its metadata, and
-assign it while connecting or to an existing connection. The same management
-surface can deploy an authenticated Cloudflare Worker or Deno Deploy relay
-and register it after it is ready.
+afterwards. A user can register an existing proxy or provision a managed
+relay, then assign it while connecting or to an existing connection.
 
 This is per linked account, not per chat, message, workspace-wide process or
 service replica. Proxies may be used by more than one connection only when the
@@ -46,9 +44,10 @@ them and existing send-dispatch and consent fences.
 ## User experience
 
 Add **Proxies** to settings, with a list of name, masked endpoint, country,
-type, health, assigned connections and provenance. Registration accepts a
-name and a URL with scheme, host, port and optional credentials. Support
-`http`, `https` and `socks5` only once each protocol is implemented and tested
+type, health, assigned-connection count and provenance. Show connection
+identities only to authorized connection managers. Register with a name and URL
+including scheme, host, port and optional credentials. Support `http`, `https`
+and `socks5` only once each protocol is implemented and tested
 end to end for the selected provider. Parse credentials as URL components,
 including percent-encoded characters and IPv6 hosts. Reject paths, queries,
 fragments, unsupported schemes, missing hosts or ports, and oversized input.
@@ -82,13 +81,14 @@ write-only. Show progress, failure and retry/cleanup actions, not a successful
 proxy while deployment is still pending. Never automatically overwrite an
 existing Worker or app with the same name.
 
-In the External connection flow, offer **Direct (default)** and eligible
-proxies before starting WhatsApp pairing or Telegram login. On each connected
-account's controls show its current route and allow changing it or choosing
-Direct. Offer the equivalent control for an authorized human managing a
-Support connection, including before pairing. Changing the route warns that
-the connection will briefly reconnect; pending work follows the normal send
-semantics. The UI shows desired versus active route and failures, rather than
+In the External connection flow, offer **Direct (default)** and proxies the
+user owns or can use through a share before starting WhatsApp pairing or
+Telegram login. On each connected account's controls show its current route
+and allow changing it or choosing Direct. Offer the equivalent control for an
+authorized human managing a Support connection, including before pairing.
+Changing the route warns that the connection will briefly reconnect; pending
+work follows the normal send semantics. The UI shows desired versus active
+route and failures, rather than
 claiming a change is active immediately. Make selection and error recovery
 usable on mobile as well as desktop; linking restrictions remain unchanged.
 
@@ -114,25 +114,45 @@ Rechecking is explicit or bounded and never changes a manual override.
 
 ## Authorization, storage and API
 
-Keep personal proxies scoped to their owner and Support proxies scoped to a
-workspace. Reuse existing Support connection-administration authorization;
-only an authorized human can register, deploy, edit, assign, rotate or delete a
-proxy. Programs cannot read credentials or change routes. A shared chat does
-not grant proxy access. Recheck both the proxy scope and target connection
-authorization in the transaction that assigns it; inaccessible IDs return the
-normal non-disclosing error. Do not let a personal proxy be attached to a
-Support connection or vice versa.
+This proposal places proxy records, ownership, sharing, credentials and relay
+provisioning in Rails; verify this boundary against the self-hosted source
+before implementation. The checked-in architecture assigns account controls
+and persisted route intent to DSS. Keep session services responsible for
+provider transports. Define the Rails-to-DSS assignment handoff against the
+self-hosted source before implementation.
 
-Use a provider-neutral proxy domain with typed management, assignment,
-verification and relay-deployment use cases. Keep authorization and lifecycle
-decisions in that domain, HTTP adapters thin, and database, KMS and provider
-calls behind ports. Store opaque IDs, scope, name, protocol, sanitized address,
-metadata and desired configuration version. Encrypt URL credentials and relay
-access secrets with the existing KMS abstraction, bound to proxy ID, scope and
-purpose. Access is limited to the authorized writer and session-service
-reader. Neither list nor detail responses return credentials, even to the
-owner; edits explicitly replace or retain them. Never put full URLs, passwords,
-provider tokens, pairing material or account identifiers in logs or traces.
+A proxy belongs to the user who registered it or provisioned its relay. The
+owner may keep it private, share it with specific people, or share it with a
+team workspace. Sharing grants read-only metadata and lets an authorized human
+recipient select the proxy only for connections they may manage. Only the
+owner can change proxy metadata, endpoints, credentials, relay resources or
+sharing, or delete the proxy; recipients cannot share it onward. A Support
+assignment requires a workspace share and existing Support
+connection-administration authorization. A shared chat alone does not grant
+proxy access.
+
+Recheck the owner/share and target connection authorization when assigning;
+inaccessible IDs return the normal non-disclosing error. Programs cannot
+manage proxies or read credentials. Share revocation or loss of connection
+authorization blocks new assignments and invalidates affected routes through
+the route-generation flow below. Close their active transports and keep them
+disconnected until an authorized human explicitly chooses Direct or another
+eligible proxy; never silently reroute.
+
+Use a provider-neutral proxy domain in Rails with typed registration,
+sharing, assignment-authorization, verification and relay-provisioning use
+cases. Keep proxy authorization and lifecycle decisions there, HTTP adapters
+thin, and database, KMS and provider calls behind ports. Store opaque IDs,
+owner, share grants,
+name, protocol, sanitized address, metadata and desired configuration version.
+Each route assignment records the owner or share grant that permits it.
+Encrypt URL credentials and relay access secrets with the existing KMS
+abstraction, bound to proxy ID, owner and purpose. Only owner-authorized Rails
+operations may change secrets; session services receive credentials only for
+assigned accounts, and shared users never receive them. Neither list nor
+detail responses return credentials, even to the owner; edits explicitly
+replace or retain them. Never put full URLs, passwords, provider tokens,
+pairing material or account identifiers in logs or traces.
 
 Cloud provider deployment tokens are needed only for a deployment operation:
 do not persist them by default. If a durable asynchronous deployment needs a
@@ -142,13 +162,14 @@ Do not use the long-lived relay authentication secret as the provider token.
 
 Use the repository's existing API/schema generation and human-only patterns.
 Connect accepts an optional proxy ID; omitted means Direct. Persist selection
-atomically with the new or resumed pairing/login before the session service
-can connect. A resumed attempt with a different requested route must be
-explicitly changed or rejected, never silently reuse the wrong route. Account
-responses expose only authorized proxy ID/name, desired/active versions and
-sanitized status. Manage existing assignments with an owner-authorized,
-version-checked operation. Reject deletion of an assigned proxy until each
-connection is explicitly moved to Direct or another proxy. Credential or
+atomically with the new or resumed pairing/login before the session service can
+connect. A resumed attempt with a different requested route must be explicitly
+changed or rejected, never silently reuse the wrong route. Account responses
+expose only authorized proxy ID/name, desired/active versions and sanitized
+status. Manage assignments with a human-initiated, connection-authorized,
+version-checked operation. Reject deletion of an assigned
+proxy until each connection is explicitly moved to Direct or another eligible
+proxy by an authorized connection manager. Credential or
 endpoint rotation increments the proxy version and reconnects all affected
 accounts; display their count before confirmation.
 
