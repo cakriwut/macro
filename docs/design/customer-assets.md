@@ -18,7 +18,7 @@ One database is appropriate only while its readers may see all operational table
 | --- | --- |
 | CRM | Companies/People, custom properties, discussion, email association, projects, and pipeline entries exist. Use CRM identities rather than a duplicate customer/contact table. |
 | Database | Typed cells, several tables, related rows, document/company/contact/project/email mentions, and shared saved views are documented. Use these for operational records. |
-| Relations | Product docs describe same-database relations. Backend `link_target` also accepts another database the viewer can reach. The earlier universal "same database only" claim was incorrect. CRM storage hosts have their own restrictions; do not assume cross-pipeline relations are available. |
+| Relations | Product docs describe same-database relations. Backend `link_target` also accepts another database the viewer can reach. CRM storage hosts have their own restrictions; do not assume cross-pipeline relations are available. |
 | Drive | Files/folders, owner/editor/commenter/viewer sharing, and extracted email attachments exist. Attachments outside folders are hidden by the default Drive filter. |
 | Database placement | Product docs say newly created databases are not placed in folders; backend supports owner-authorized filing. Show the database separately in the layout below, rather than relying on a particular folder UI. |
 | Email | Gmail/Outlook sync and explicit Companies/Contacts properties exist. Association does not share a thread. Mailbox removal clears synced email; automatic attachment import is conditional. |
