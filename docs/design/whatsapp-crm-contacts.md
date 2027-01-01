@@ -155,7 +155,10 @@ deletion promise would need a separate product and privacy decision.
 Ship behind an explicitly declared feature flag only after CRM readers,
 phone-source constraints, image authorization, and cleanup understand the new
 data. With the flag off, adoption and existing CRM reads/writes are unchanged;
-disable new writes and drain accepted work before rolling back readers.
+disable new writes and drain accepted work before rollback. Keep readers and
+cleanup compatible with all persisted provider sources and CRM-owned images;
+declare that compatible release as the rollback floor. Rolling back below it
+requires an explicit migration or removal of incompatible persisted data first.
 Instrument the export as one correlated flow with opaque entity IDs, field
 counts and outcomes, never names, phone numbers, images or message content.
 
