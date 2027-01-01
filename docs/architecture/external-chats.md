@@ -94,9 +94,9 @@ internal callers never send. An agent's program (an agent-signed token or a code
 request) sends only with `userConfirmation` quoting the user's approval, as
 for email; otherwise the send answers 403 `confirmation_required`. These rules
 are the same for every provider: whatever may read or send in a WhatsApp chat
-may do so in a Telegram chat it has access to. Linking an account and reading its
-codes refuse every program. Starting an import and disconnecting need the
-person's session; API credentials, agents and bots are refused.
+may do so in a Telegram chat it has access to. Only the person's own session
+links an account, reads its codes, starts an import or disconnects. Agents,
+routines, code mode, bots and API credentials are refused (`by_program`).
 
 ### Importing earlier messages
 
