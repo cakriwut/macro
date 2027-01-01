@@ -33,7 +33,7 @@ local or self-hosted stack.
 
 ## Designs
 
-Each design began as a proposal. It now records what was built, item by item,
+Each design began as a proposal. Once built, it records the result item by item,
 with what was built differently and what was not.
 
 | Design | Result |
@@ -41,6 +41,7 @@ with what was built differently and what was not.
 | [Support management](../design/support-management.md) | Built, with differences |
 | [Workspace connectors](../design/workspace-connectors.md) | Built, with differences |
 | [Telegram external chats](../design/telegram-external-chats.md) | Built, with differences |
+| [External message contacts in CRM](../design/whatsapp-crm-contacts.md) | Proposed, not built |
 
 ## Keeping this current
 
