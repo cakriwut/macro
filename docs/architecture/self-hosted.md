@@ -42,6 +42,7 @@ with what was built differently and what was not.
 | [Workspace connectors](../design/workspace-connectors.md) | Built, with differences |
 | [Telegram external chats](../design/telegram-external-chats.md) | Built, with differences |
 | [External message contacts in CRM](../design/whatsapp-crm-contacts.md) | Proposed, not built |
+| [Proxies for external message connections](../design/external-message-proxies.md) | Proposed, not built |
 
 ## Keeping this current
 
