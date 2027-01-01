@@ -1213,7 +1213,7 @@ Only a person in the app can disconnect an account: an agent's program or a
 script with an API key is refused. This covers apps, servers, GitHub, inboxes and
 their calendars, WhatsApp, Telegram, Codex, Cursor and a computer's Claude
 account. It also covers connecting an app or server, setting a server's key or
-headers or the Cursor key, and deleting the Macro account.
+headers or the Cursor key, and deleting a team or the Macro account.
 **Add custom** takes a name, a URL and the authentication: **OAuth** (Connect on
 the new row starts it) or **API Key**, sent as a bearer token or in a header you
 name. **Additional request headers** adds up to 16 more, sent with every request
