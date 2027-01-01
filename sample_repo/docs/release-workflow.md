@@ -1,7 +1,7 @@
 # Release workflow
 
 Replace this checklist with the project's actual versioning, artifact,
-deployment, and rollback policy before using it.
+deployment, and rollback policy before inviting agents to release.
 
 ## Before merge
 
@@ -25,6 +25,8 @@ deployment, and rollback policy before using it.
   project's operational process.
 - If release work is blocked, stop at the boundary and report what is blocked;
   do not improvise a production workaround.
+- If no approved release path or rollback policy exists, stop before publishing
+  or deploying and report that the release path needs an owner decision.
 
 ## Rollback and incidents
 

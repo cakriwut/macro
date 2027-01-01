@@ -19,4 +19,5 @@ discoverable for the next person working in the area.
   CI so the convention does not depend on memory.
 
 Use [`TEMPLATE.md`](TEMPLATE.md). Store records in a date- or area-organized
-directory if volume warrants it; document the naming convention here.
+directory if volume warrants it. A simple filename convention is
+`YYYY-MM-DD-<slug>.md`; adjust it to the project's tracking requirements.

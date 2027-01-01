@@ -19,9 +19,9 @@ complement—not duplicate—the root guide and coding baseline.
 
 ## Template
 
-Use [`../templates/rule.md`](../templates/rule.md). Adapt frontmatter to the
-agent clients supported by the project; do not assume one tool's metadata
-format works everywhere.
+Use [`../templates/rule.md`](../templates/rule.md). Its frontmatter is an
+example for clients that support `paths` and `alwaysApply`; adapt it to the
+agent clients supported by the project.
 
 ## Rule review
 

@@ -1,4 +1,5 @@
 ---
+# Example metadata; adapt to the project's supported agent clients.
 description: "<The invariant and the outcome it protects, in one sentence.>"
 paths:
   - "<narrow path glob>"

@@ -40,6 +40,8 @@ detail. For small changes, keep the same checks proportionate to risk.
 ## 4. Review and hand off
 
 - Run the repository's required audit and specialized reviews.
+- If an audit/review workflow or CI gate is not configured, stop and report the
+  handoff as blocked; do not treat focused local checks as a passed gate.
 - Resolve blocking findings and explain any deliberately accepted risk.
 - Make a reviewer-ready change description: why, approach, meaningful changes,
   validation performed, and any follow-up intentionally left out.

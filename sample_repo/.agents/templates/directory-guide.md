@@ -16,9 +16,6 @@
 
 - Rules: `<path>` · Skills: `<skill>` · Docs: `<path>`
 
-<!--
-Create a directory guide only for non-obvious ownership, boundaries, checks, or
-gotchas. Do not restate root guidance or list files. Keep it short; move
-walkthroughs and catalogs to docs/. If multiple agent clients need this file,
-use the symlink/alias pattern those clients support.
--->
+<!-- Create only for non-obvious ownership, boundaries, checks, or gotchas.
+     Keep under 50 lines / 3,000 bytes. When required by project tooling, add
+     a sibling CLAUDE.md symlink pointing to AGENTS.md. -->
