@@ -1597,7 +1597,8 @@ to recreate it after the provider recovers.
 These rows are in **Settings → Integrations**, and only where the server is set
 up for them. What each account is for, and how it is stored, is in
 [integration accounts](../architecture/integration-accounts.md). Only a person
-can connect or disconnect one; an agent's program is refused.
+can connect or disconnect one, in their own session in the app; an agent's
+program or a script with an API key is refused.
 
 **Azure DevOps** and **Microsoft Teams** hold one account each. **Connect** opens
 a dialog with a code. Copy it, press **Open Microsoft sign-in**, enter it there
@@ -1753,8 +1754,9 @@ approved calls. The conversation then shows what the person chose. If the turn
 ended first, that choice approved nothing and the call asks again.
 Changing a connector's address, sign-in, secret, headers or account ends its
 approvals, and answering a card that was already waiting then approves nothing;
-renaming it or turning it off and on does not. A routine's code steps, and MCP
-clients without an agent session, cannot ask, so those calls are refused. How it
+renaming it or turning it off and on does not. A routine's code steps, scripts
+with an API key, and MCP clients without an agent session cannot ask, so those
+calls are refused. How it
 works is in [Connectors](../architecture/connectors.md).
 
 ### Devtools

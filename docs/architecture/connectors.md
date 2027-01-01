@@ -94,7 +94,10 @@ Errors are `{message, code}`. The codes are in `ConnectorErrorCode`
 
 - **Owner only.** Every query filters by the owner. Someone else's connector
   answers 404, as a missing one does. There is no sharing with a team.
-- **Programs** (`is_program_run`) may search, read and call connectors. They may
+- **The person** is their own session in the app. Everything else that acts as
+  them is a program: an agent, a routine, an MCP client, and a script with their
+  API key or API token (`by_program` in `macro_authorization_inbound`).
+- **Programs** may search, read and call connectors. They may
   not change, remove or sign in one, list accounts, or create one that uses an
   account or an `oauth` sign-in. They get 403 `program_not_allowed`.
 - What a program creates stays disabled until the person turns it on. A disabled
@@ -134,8 +137,8 @@ is recorded with a preview; a run records at most five. Code mode asks about the
 after the program ends ([the gate](agent-permissions-gate.md#connector-calls)).
 
 With no agent session behind the program, nobody can be asked and the answer is
-403 `approval_unavailable`. That is the case for a routine's code steps and for
-MCP clients outside a managed session.
+403 `approval_unavailable`. That is the case for a routine's code steps, for a
+script with an API key, and for MCP clients outside a managed session.
 
 Approvals cover calls made through a connector. The temporary credentials of
 `macro.aws` and `macro.azure` are a separate feature.

@@ -98,11 +98,17 @@ provider.
 Every route needs a user credential: bots, harnesses and internal services are
 refused, and so are account managers. On top of that:
 
-- **Only a person connects or disconnects.** A program gets 403 on the routes
-  marked "person" below. A program is an agent, a routine, an artifact's page or
-  code mode (`is_program_run`).
+- **Only a person connects or disconnects**, in their own session in the app. A
+  program gets 403 on the routes marked "person" below. A program is an agent, a
+  routine, an artifact's page, code mode, or a script with the person's API key
+  or API token (`by_program`).
 - **A program may start and poll a renewal** of an AWS or Azure connection. It
   only produces a code that the person must still confirm.
+- **A script with the person's API key** may still get temporary AWS and Azure
+  credentials. The `macro-aws` and `macro-azure` commands work that way.
+- **A scoped run** (one that sends nothing, a dry run, an artifact's page) gets
+  403 on every `/aws` and `/azure` route, and from the sandbox routes that serve
+  AWS and Azure credentials.
 - **A run that sends nothing** cannot send a Teams message, comment or vote on an
   Azure DevOps pull request, or create or change a work item
   (`agent_attribution::scope`).
@@ -299,8 +305,8 @@ There are three ways to use a connection:
   egress proxy and writes `~/.aws/config`, unless the agent wrote its own.
   Profiles are named `macro-<name>-<account>-<role>`, and each asks the proxy for
   credentials when used. The proxy serves `GET /aws/connections` and
-  `POST /aws/connections/{id}/credentials` too. It gives no credentials in a turn
-  that somebody other than the session's owner prompted.
+  `POST /aws/connections/{id}/credentials` too. It gives credentials only in the
+  owner's own turns.
 
 A connection name has at most 64 characters.
 

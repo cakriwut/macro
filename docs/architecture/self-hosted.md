@@ -3,10 +3,10 @@
 What the self-hosted build of Macro adds to upstream, and where each part is
 documented.
 
-**The code is not in this branch.** This branch is upstream Macro at
-`2d86135ba2` plus these documents. They describe the self-hosted source at
-`3b21e9ffb2`, which is kept elsewhere. A path written as `code` may therefore
-exist only there; a link always opens something in this branch.
+These pages are kept in two places: with the self-hosted source, and in a public
+copy that has upstream Macro at `2d86135ba2` and these documents, but not the
+self-hosted code. A path written as `code` may therefore be missing from the
+public copy. A link opens something in both.
 
 ## Features
 
@@ -46,5 +46,6 @@ with what was built differently and what was not.
 ## Keeping this current
 
 A change to one of these features updates its page in the same commit as the code.
-After a release, update the two commits named above, then check that every path,
-setting and route these pages name still exists.
+When the self-hosted source moves to a newer upstream, update the commit named
+above. After a release, check that every path, setting and route these pages name
+still exists, then update the public copy.
